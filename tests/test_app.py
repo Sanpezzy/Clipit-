@@ -91,12 +91,18 @@ class ApiTests(unittest.TestCase):
         return app.add_record("clips",{"title":"Synthetic approved test clip","source_name":"Synthetic authorized creator","source_path":str(asset),"output_path":str(output),"start_seconds":0,"end_seconds":10,"moment_seconds":2,"caption":"","campaign_id":campaign_id,"status":"approved","quality":"passed","error":""})
 
     def setUp(self):
+        app.media_toolchain_self_test.cache_clear()
+        app.media_binary.cache_clear()
         with app.connect() as db:
-            for table in ("reconciliations", "submissions", "approvals", "tasks", "ledger", "clips", "campaigns", "permissions", "discoveries", "sources"):
+            for table in ("reconciliations", "submissions", "approvals", "tasks", "ledger", "clips", "campaigns", "permissions", "source_permissions", "discoveries", "sources"):
                 db.execute(f"DELETE FROM {table}")
         if app.UPLOAD_DIR.exists():
             for item in app.UPLOAD_DIR.iterdir():
                 if item.is_file(): item.unlink()
+
+    def tearDown(self):
+        app.media_toolchain_self_test.cache_clear()
+        app.media_binary.cache_clear()
 
     def test_rss_parser_keeps_metadata_and_ignores_enclosures(self):
         feed=b'''<?xml version="1.0"?><rss version="2.0"><channel><item><guid>video-1</guid><title>GTA RP highlight</title><link>https://video.example/watch/1</link><description>Funny moment</description><enclosure url="https://video.example/media.mp4" type="video/mp4"/></item></channel></rss>'''
@@ -120,6 +126,98 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(items[0]["rights_status"],"review_required")
         with app.connect() as db: self.assertEqual(db.execute("SELECT COUNT(*) FROM permissions").fetchone()[0],0)
 
+    def test_source_permissions_crud_and_decisions(self):
+        _, source = self.request("POST", "/api/sources", {"name": "Discovery creator", "kind": "rss", "url": "https://feeds.example/creator.xml"})
+        self.assertEqual(self.request("POST", "/api/source-permissions", {"source_id": "missing", "permission_type": "unknown"})[0], 400)
+        self.assertEqual(self.request("POST", "/api/source-permissions", {"source_id": source["id"], "permission_type": "clipping_allowed"})[0], 400)
+        self.assertEqual(self.request("POST", "/api/source-permissions", {"source_id": source["id"], "permission_type": "clipping_allowed", "evidence_url": "http://insecure.example/grant"})[0], 400)
+
+        status, unknown_perm = self.request("POST", "/api/source-permissions", {"source_id": source["id"], "permission_type": "unknown", "evidence_text": "Needs review"})
+        self.assertEqual(status, 201, unknown_perm)
+        self.assertEqual(unknown_perm["status"], "pending")
+        self.assertEqual(self.request("POST", f"/api/source-permissions/{unknown_perm['id']}/decide", {"decision": "approved"})[0], 400)
+        self.assertEqual(self.request("POST", "/api/source-permissions/missing-id/decide", {"decision": "rejected"})[0], 404)
+        status, rejected = self.request("POST", f"/api/source-permissions/{unknown_perm['id']}/decide", {"decision": "rejected"})
+        self.assertEqual(status, 200)
+        self.assertEqual(rejected["status"], "rejected")
+
+        future = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(timespec="seconds")
+        status, allowed_perm = self.request("POST", "/api/source-permissions", {
+            "source_id": source["id"],
+            "permission_type": "clipping_allowed",
+            "evidence_url": "https://evidence.example/clipping-grant",
+            "expires_at": future,
+        })
+        self.assertEqual(status, 201, allowed_perm)
+        status, approved = self.request("POST", f"/api/source-permissions/{allowed_perm['id']}/decide", {"decision": "approved"})
+        self.assertEqual(status, 200)
+        self.assertEqual(approved["status"], "approved")
+
+        status, listed = self.request("GET", "/api/source-permissions")
+        self.assertEqual(status, 200)
+        by_id = {row["id"]: row for row in listed}
+        self.assertEqual(by_id[unknown_perm["id"]]["effective_status"], "unknown")
+        self.assertEqual(by_id[allowed_perm["id"]]["effective_status"], "approved")
+        self.assertEqual(by_id[allowed_perm["id"]]["source_name"], "Discovery creator")
+
+    def test_discovery_scoring_and_processing_approval_gates(self):
+        _, source = self.request("POST", "/api/sources", {"name": "Feed creator", "kind": "rss", "url": "https://feeds.example/feed.xml"})
+        item = {"external_id": "ep-1", "title": "Stream highlight", "url": "https://video.example/watch/ep-1", "summary": "Metadata only", "published_at": "2026-12-16T10:00:00Z"}
+        with patch.object(app.SOURCE_ADAPTERS["rss"], "discover", return_value=[item]):
+            app.run_discovery_cycle(source["id"])
+        discovery_id = self.request("GET", "/api/discoveries")[1][0]["id"]
+
+        # Unapproved discovery cannot be approved for processing and scores with rights_risk=1.0.
+        status, blocked = self.request("POST", f"/api/discoveries/{discovery_id}/approve-processing", {})
+        self.assertEqual(status, 403)
+        self.assertEqual(blocked["processing_status"], "rights_review")
+        self.assertEqual(self.request("POST", f"/api/discoveries/{discovery_id}/score", {"expected_earnings_cents": 100.5, "production_cost_cents": 10, "campaign_reliability": 1.0, "production_hours": 1.0})[0], 400)
+        status, high_risk_score = self.request("POST", f"/api/discoveries/{discovery_id}/score", {
+            "expected_earnings_cents": 10000,
+            "production_cost_cents": 2000,
+            "campaign_reliability": 0.8,
+            "production_hours": 2.0,
+        })
+        self.assertEqual(status, 200, high_risk_score)
+        self.assertEqual(high_risk_score["inputs"]["rights_risk"], 1.0)
+        self.assertEqual(high_risk_score["expected_net_profit_cents"], -2000)
+        self.assertFalse(high_risk_score["monetization_allowed"])
+
+        # Restricted permission blocks processing with blocked_restricted.
+        _, restricted = self.request("POST", "/api/source-permissions", {"source_id": source["id"], "permission_type": "restricted", "evidence_text": "No reuploads"})
+        self.request("POST", f"/api/source-permissions/{restricted['id']}/decide", {"decision": "approved"})
+        status, blocked_restricted = self.request("POST", f"/api/discoveries/{discovery_id}/approve-processing", {})
+        self.assertEqual(status, 403)
+        self.assertEqual(blocked_restricted["processing_status"], "blocked_restricted")
+
+        # Approved campaign permission unlocks scoring with rights_risk=0.0, monetization_allowed=True, and processing approval.
+        _, campaign_perm = self.request("POST", "/api/source-permissions", {
+            "source_id": source["id"],
+            "permission_type": "campaign",
+            "evidence_url": "https://evidence.example/campaign-grant",
+            "captured_at": (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat(timespec="seconds"),
+        })
+        self.assertEqual(self.request("POST", f"/api/source-permissions/{campaign_perm['id']}/decide", {"decision": "approved"})[0], 200)
+        status, scored = self.request("POST", f"/api/discoveries/{discovery_id}/score", {
+            "expected_earnings_cents": 10000,
+            "production_cost_cents": 2000,
+            "campaign_reliability": 0.8,
+            "production_hours": 2.0,
+        })
+        self.assertEqual(status, 200, scored)
+        self.assertEqual(scored["inputs"]["rights_risk"], 0.0)
+        self.assertEqual(scored["expected_net_profit_cents"], 6000)
+        self.assertEqual(scored["profit_per_production_hour_cents"], 3000.0)
+        self.assertTrue(scored["monetization_allowed"])
+
+        status, approved_proc = self.request("POST", f"/api/discoveries/{discovery_id}/approve-processing", {})
+        self.assertEqual(status, 200, approved_proc)
+        self.assertEqual(approved_proc["processing_status"], "approved_for_processing")
+        self.assertTrue(approved_proc["monetization_allowed"])
+        stored = self.request("GET", "/api/discoveries")[1][0]
+        self.assertEqual(stored["processing_status"], "approved_for_processing")
+        self.assertEqual(stored["score"]["expected_net_profit_cents"], 6000)
+
     def test_health_and_empty_summary_are_honest(self):
         startup_status, startup_health = self.request("GET", "/api/health/startup")
         self.assertEqual(startup_status, 200)
@@ -134,6 +232,16 @@ class ApiTests(unittest.TestCase):
         _, summary = self.request("GET", "/api/summary")
         self.assertEqual(summary["profit_cents"], 0)
         self.assertIn("evidence-backed actual records", summary["note"])
+
+    def test_health_reports_blocked_when_ffmpeg_or_ffprobe_missing(self):
+        with patch("app.media_binary", return_value=None):
+            status, health = self.request("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertFalse(health["ffmpeg"])
+        self.assertFalse(health["ffprobe"])
+        self.assertEqual(health["capabilities"]["ffprobe"]["state"], "unavailable")
+        self.assertEqual(health["capabilities"]["video_rendering"]["state"], "blocked")
+        self.assertFalse(health["capabilities"]["video_rendering"]["operational"])
 
     def test_startup_reuses_a_healthy_instance_on_the_configured_port(self):
         with patch.dict("os.environ", {"CLIPIT_PORT": str(self.port)}, clear=True), \
@@ -343,6 +451,7 @@ class ApiTests(unittest.TestCase):
         conn.close()
         self.assertEqual(response.status, 200)
         self.assertIn("CLIPIT LIVE — Creator operations", page)
+        self.assertIn("source-permission-form", page)
         self.assertIn("/app.js", page)
         conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
         conn.request("GET", "/app.js")
@@ -351,6 +460,8 @@ class ApiTests(unittest.TestCase):
         conn.close()
         self.assertEqual(response.status, 200)
         self.assertIn("/api/reconciliations", script)
+        self.assertIn("/api/source-permissions", script)
+        self.assertIn("/approve-processing", script)
 
     def test_records_campaign_and_reconciles_only_recorded_money(self):
         status, source = self.request("POST", "/api/sources", {"name": "Example creator", "kind": "manual", "authorized": True})
@@ -583,7 +694,7 @@ class ApiTests(unittest.TestCase):
 
     def test_end_to_end_authorized_video_queue_detection_render_and_captions(self):
         ffmpeg=app.media_binary("ffmpeg"); ffprobe=app.media_binary("ffprobe")
-        if not ffmpeg or not ffprobe: self.fail("The local FFmpeg and FFprobe toolchain is required for the video milestone")
+        if not ffmpeg or not ffprobe: self.skipTest("FFmpeg and FFprobe are not installed")
         if not app.speech_model_available(): self.fail("Install requirements-asr.txt to verify real automatic caption inference")
         app.UPLOAD_DIR.mkdir(parents=True,exist_ok=True)
         source=Path(self.temp.name)/"end-to-end-authorized-source.mp4"
