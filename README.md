@@ -1,2 +1,66 @@
 # Clipit-
 CLIPIT — AI-powered content discovery, clipping, distribution, and revenue management.
+
+## CLIPIT LIVE
+
+CLIPIT LIVE is a local-first operations application. It stores records in SQLite and uploaded media under `data/`. Its server uses the Python standard library, and free local FFmpeg/FFprobe binaries provide video processing. It does not call paid services.
+
+### Run locally
+
+Requirements: Python 3.10–3.12. Video processing uses local `ffmpeg` and `ffprobe` executables. When system packages are unavailable, the no-root `static-ffmpeg` bundle can provide them:
+
+```sh
+python3 -m pip install --user requests filelock progress "docutils==0.19" "twine==4.0.2" "readme-renderer==37.3"
+python3 -m pip install --user --no-deps static-ffmpeg==3.0
+python3 -c 'from static_ffmpeg.run import get_or_fetch_platform_executables_else_raise; print(get_or_fetch_platform_executables_else_raise())'
+```
+
+The first command installs the wrapper's runtime dependencies; the second avoids its unrelated package-publishing extra. The third fetches free platform binaries. Confirm both tools with `ffmpeg -version` and `ffprobe -version`. The dashboard runs a synthetic render and probe before it reports media processing as operational. Upload validation requires FFprobe and fails closed if a file cannot be decoded or has no video stream.
+
+For free, local automatic speech captions, install the optional CPU runtime into the isolated project directory:
+
+```sh
+python3 -m pip install --target .runtime -r requirements-asr.txt
+```
+
+The multilingual tiny model downloads to `.models/` on the first rights-approved transcription task. Transcription stays on the workspace; no hosted AI or paid API is used. Without the optional package, manual captions remain available.
+
+```sh
+./scripts/start.sh
+```
+
+Port **3001** is the designated development port. The launcher checks that port before startup: it reuses a healthy CLIPIT instance, starts the server when the port is free, and exits with an error if an unhealthy or unrelated process occupies it. It never falls back to port 3000. Recovery uses the same checks and configured port:
+
+```sh
+./scripts/recover.sh
+```
+
+Set `CLIPIT_PORT` to choose another port (it takes precedence over the legacy `PORT` variable); unset values default to 3001. Both commands use the same port selection. Set `CLIPIT_HOST` to choose the bind address, or `CLIPIT_DATA_DIR` to store SQLite and uploads outside the repository. The default host is `0.0.0.0` for hosted development previews. Do not expose this development server to an untrusted network: authentication is an optional single-token gate and production deployment hardening is not implemented.
+
+For a private preview, set `CLIPIT_AUTH_TOKEN` to a randomly generated URL-safe secret of at least 32 characters before starting the server. The dashboard then requires a token login and uses an HTTP-only, same-site session cookie; the token is never sent back by the API. Keep the token in your shell or secret manager and out of source control. Authentication is optional for local development, so an unset token leaves API routes open and the server must stay behind a trusted development proxy.
+
+Run the automated API and full video/ASR pipeline tests after installing the optional ASR runtime above. The test generates synthetic video and uses the speech fixture in `tests/fixtures/`:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+### Current capabilities
+
+- Record sources and campaigns, including a GTA 6 campaign idea. Feed discovery only runs for HTTPS RSS/Atom sources explicitly added by the operator; no sources are preloaded.
+- Public metadata discovery polls up to 20 explicitly configured HTTPS RSS/Atom feeds every 30 minutes. YouTube channel RSS feeds and gaming podcast feeds can be added as RSS sources. Items are deduplicated and stored with title, URL, summary, publication date, and source provenance. Discovery fetches metadata only, rejects non-public feed hosts and unsafe redirects, caps responses at 2 MB, and never follows media enclosures. New items always require rights review; discovery never creates permission or processing records. Twitch, Kick, and YouTube account/search APIs are not connected and require a separately authorized integration.
+- Upload MP4, MOV, MKV, WebM, and M4V media up to 500 MB. The server stores uploads locally and checks extension, file signature, decodability, and video stream presence. It extracts and persists duration, dimensions, codecs, frame rate, container, byte size, and bitrate with FFprobe.
+- Uploads and source permission requests now create persistent rights records. Human approval requires a documented scope and HTTPS evidence link; expired or unapproved upload rights block moment analysis, clip creation, rendering, and approval. The evidence itself remains user supplied and is not independently validated with the rights holder.
+- When token authentication is enabled, API records, rendered video, and caption tracks require a valid session or bearer token. Static application assets remain available to show the login screen.
+- Once rights are approved, FFmpeg moment detection analyzes audio activity and visual scene changes. Candidate timestamps, signals, and scores are stored in SQLite for human review. They are editing suggestions, not viral predictions or automatic clip approvals. If the optional ASR runtime is installed, the same rights approval queues local multilingual Whisper transcription; timestamped draft captions are stored in SQLite for review.
+- Set a detected or manual moment and create a clip window starting up to 20 seconds before it and ending at a configurable offset (12 seconds by default), bounded by source duration. Rendering runs as a persistent SQLite background job and produces a 1080×1920 H.264 MP4 with a 9:16 crop and fast-start metadata, preserving source audio as AAC when present. FFprobe verifies video and audio streams, codecs, dimensions, duration, and output size before the clip enters review.
+- A clip serves timestamped WebVTT captions from the local transcript when available, or a manual caption override. The dashboard attaches the track to the video preview. Speech recognition can make mistakes, so each output stays in review until a person inspects and approves it; approval does not publish content.
+- Keep a clip in review until a person approves it. Approval does not publish content.
+- Prepare a local distribution record. A submitted, published, or rejected outcome is stored only after a person confirms it and provides an HTTPS evidence URL. No platform API is connected.
+- Record revenue, expenses, fees, and payouts with actual or simulated classification, a status, and optional evidence. Net profit includes only evidence-backed actual revenue, expenses, and fees in recognized statuses. Pending payouts are shown separately; only verified payouts marked paid count as received. Reconciliation compares eligible campaign revenue less fees with a verified paid payout.
+- Existing ledger rows are preserved by additive schema migration and marked legacy/unverified, so they do not silently enter profit totals. Simulated and unverified amounts remain visible in the ledger but are excluded from actual totals. Evidence links are user supplied and are not independently checked by CLIPIT.
+- Track pending human approvals and manual tasks. A local background worker processes queued moment-detection, transcription (when installed), and rendering jobs, recovers interrupted jobs after restart, and rechecks active rights before processing. Other manual tasks are records only; there is no general scheduler, automatic creator intake, or always-on hosted service.
+
+### Important limits
+
+This is a runnable local development build, not a production deployment. Authentication is an optional single-token access gate, not user or role management. It has no account integrations, broad creator search, campaign marketplace discovery, general background scheduler, or confirmed platform publishing. Feed polling and the video queue run only while the host is running. Tiny-model transcripts can be inaccurate, and scene/audio activity are heuristics; both require human review. Do not upload media unless you have the rights to do so, and do not treat user-entered financial evidence or platform outcomes as independently verified by the external service. Keep real media and financial records out of public repositories.

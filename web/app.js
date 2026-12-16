@@ -1,0 +1,235 @@
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const state = { sources: [], campaigns: [], clips: [], ledger: [], tasks: [], approvals: [], permissions: [], submissions: [], uploads: [], reconciliations: [], adapters: [], discoveries: [] };
+const money = cents => cents == null ? 'Unavailable' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
+const date = value => { if (!value) return '—'; const d = new Date(value); return Number.isNaN(+d) ? esc(value) : d.toLocaleString(); };
+const toast = (msg, error = false) => { const el = $('#toast'); el.textContent = msg; el.style.background = error ? '#762f28' : ''; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 3000); };
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
+  const type = response.headers.get('content-type') || '';
+  const data = type.includes('json') ? await response.json() : await response.text();
+  if (response.status === 401) {
+    $('#auth-gate').hidden=false;
+    $('#auth-error').textContent='Your session is no longer valid. Sign in again, then retry; your form entries have not been cleared.';
+    $('#health-pill').innerHTML='<i style="background:#e2aa54"></i> Sign in required';
+  }
+  if (!response.ok) { const error=new Error(data.error || `${response.status} ${response.statusText}`); error.status=response.status; throw error; }
+  return data;
+}
+const json = data => ({ method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data) });
+const val = (form, key) => new FormData(form).get(key);
+function setPage(name) {
+  const known = ['command','discover','clips','distribution','profit','operations'];
+  if (!known.includes(name)) name='command';
+  $$('.page').forEach(el => el.classList.toggle('active', el.id === `page-${name}`));
+  $$('.nav-link').forEach(el => el.classList.toggle('active', el.dataset.page === name));
+  $('#page-label').textContent = ({command:'Command center',discover:'Discover',clips:'Clips',distribution:'Distribution',profit:'Profit',operations:'Operations'})[name];
+  if (location.hash !== `#${name}`) history.replaceState(null,'',`#${name}`);
+  window.scrollTo(0,0);
+}
+function go(name) { setPage(name); }
+function emptyOrCards(el, html) { el.innerHTML = html || ''; }
+function renderMetrics(summary) {
+  $('#m-revenue').textContent=money(summary.revenue_cents); $('#m-costs').textContent=money(summary.expenses_cents+summary.fees_cents);
+  $('#m-profit').textContent=money(summary.profit_cents); $('#m-clips').textContent=summary.counts.clips;
+  $('#p-revenue').textContent=money(summary.revenue_cents); $('#p-expenses').textContent=money(summary.expenses_cents);
+  $('#p-fees').textContent=money(summary.fees_cents); $('#p-profit').textContent=money(summary.profit_cents); $('#p-payouts').textContent=money(summary.payouts_cents);
+  $('#p-pending-payouts').textContent=`Pending: ${money(summary.pending_payout_cents)}`;
+}
+function renderDiscover() {
+  $('#campaign-source').innerHTML='<option value="">Unknown — choose source</option>'+state.sources.map(s=>`<option value="${esc(s.id)}">${esc(s.name)} · rights ${esc(s.rights_status||'unknown')}</option>`).join('');
+  $('#campaign-rights-source').innerHTML='<option value="">Choose a recorded source</option>'+state.sources.map(s=>`<option value="${esc(s.id)}">${esc(s.name)} · rights ${esc(s.rights_status||'unknown')}</option>`).join('');
+  $('#campaign-rights-asset').innerHTML='<option value="">Choose an uploaded asset</option>'+state.uploads.map(u=>`<option value="${esc(u.id)}">${esc(u.filename)} · asset rights ${esc(u.rights_status)}</option>`).join('');
+  $('#ledger-campaign').innerHTML='<option value="">No campaign</option>'+state.campaigns.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  $('#clip-campaign').innerHTML='<option value="">No campaign</option>'+state.campaigns.filter(c=>c.status==='accepted').map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${esc(c.eligibility?.status||'unknown')}</option>`).join('');
+  const cards=[...state.campaigns.map(c=>{const eligibility=c.eligibility||{status:'unknown',reasons:[]};const codes=eligibility.reasons.map(r=>r.code);const budgetException=eligibility.status==='ineligible'&&codes.length&&codes.every(code=>code==='budget_exceeded');const reasons=eligibility.reasons.map(r=>r.message).join(' · ')||'Recorded information is complete; campaign still requires human acceptance.';return `<article class="record-card"><span class="tag ${eligibility.status==='eligible'?'green':'orange'}">CAMPAIGN · ${esc(eligibility.status.toUpperCase())}</span><h3>${esc(c.name)}</h3><p>${esc(c.platform||'Platform: UNKNOWN')} · ${esc(c.creator||'Creator: UNKNOWN')} · ${esc(c.status)}<br>Source: ${esc(state.sources.find(s=>s.id===c.source_id)?.name||'UNKNOWN')} · Rate: ${money(c.rate_cents)} (${esc(c.rate_basis||'UNKNOWN')}) · Maximum: ${money(c.max_budget_cents)}<br>Minimum payout: ${money(c.minimum_payout_cents)} · Required views: ${c.required_views??'UNKNOWN'} · Deadline: ${date(c.deadline_at)}<br>Rules review: ${esc(c.rules_review_status||'unknown')}<br>${esc(reasons)}</p><div class="record-actions"><button class="button secondary" data-edit-campaign="${esc(c.id)}">Complete details</button>${c.status!=='accepted'&&c.status!=='acceptance_pending'&&!['approved','pending'].includes(c.rules_review_status)?`<button class="button secondary" data-review-campaign="${esc(c.id)}">Review structured rules</button>`:''}${eligibility.status==='eligible'&&c.status!=='accepted'&&!c.acceptance_pending?`<button class="button primary" data-accept-campaign="${esc(c.id)}">Request acceptance approval</button>`:''}${budgetException?`<button class="button secondary" data-exception-campaign="${esc(c.id)}">Request budget exception review</button>`:''}</div></article>`}),...state.sources.map(s=>`<article class="record-card"><span class="tag ${s.authorized?'green':'orange'}">SOURCE · ${esc((s.rights_status||'unverified').toUpperCase())}</span><h3>${esc(s.name)}</h3><p>${esc(s.kind)} · ${esc(s.status)}${s.url?`<br><a href="${esc(s.url)}" target="_blank" rel="noreferrer">${esc(s.url)}</a>`:''}<br>${esc(s.notes)}</p></article>`)].join('');
+  emptyOrCards($('#discover-list'),cards);
+  $('#discovery-list').innerHTML=state.discoveries.length?state.discoveries.map(d=>`<article class="record-card"><span class="tag orange">RIGHTS REVIEW REQUIRED</span><h3>${esc(d.title)}</h3><p>${esc(d.source_name)} · ${esc(d.source_kind)} · ${date(d.published_at||d.discovered_at)}<br>${esc(d.summary||'No description in feed')}</p><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open original</a><p class="muted">Discovery records metadata only. No media is downloaded or processed.</p></article>`).join(''):'<div class="empty-state">No feed items yet. Add an HTTPS RSS or YouTube channel feed, then run discovery.</div>';
+  $('#adapter-list').innerHTML=state.adapters.map(a=>`<article class="record-card"><span class="tag ${a.manual_entry?'green':'orange'}">${a.status==='available'?'AVAILABLE':'NOT CONNECTED'}</span><h3>${esc(a.label)}</h3><p>${a.manual_entry?'Manual entry is available.':'Provider adapter slot is registered; no account or API is connected.'}<br>Automatic discovery: ${a.discovery_enabled?'available':'disabled'}</p></article>`).join('');
+  $('#ops-sources').innerHTML=state.sources.length?state.sources.map(s=>`<div class="record-row"><div class="record-main"><h3>${esc(s.name)}</h3><p>${esc(s.kind)} · Rights ${esc(s.rights_status||'unverified')} · ${esc(s.status)}</p></div><span class="tag ${s.authorized?'green':'orange'}">${esc((s.rights_status||'unverified').toUpperCase())}</span></div>`).join(''):'<div class="empty-state">No sources recorded yet.</div>';
+  $$('[data-accept-campaign]').forEach(button=>button.addEventListener('click',()=>requestCampaignAcceptance(button.dataset.acceptCampaign)));
+  $$('[data-exception-campaign]').forEach(button=>button.addEventListener('click',()=>requestCampaignException(button.dataset.exceptionCampaign)));
+  $$('[data-edit-campaign]').forEach(button=>button.addEventListener('click',()=>completeCampaignDetails(button.dataset.editCampaign)));
+  $$('[data-review-campaign]').forEach(button=>button.addEventListener('click',()=>reviewCampaignRules(button.dataset.reviewCampaign)));
+}
+function renderClips() {
+  $('#clip-source').innerHTML='<option value="">Choose an uploaded video</option>'+state.uploads.map(u=>`<option value="${esc(u.id)}" ${u.rights_status!=='approved'?'disabled':''}>${esc(u.filename)} · ${(u.bytes/1024/1024).toFixed(1)} MB · ${u.metadata?`${Number(u.metadata.duration_seconds).toFixed(1)}s ${u.metadata.width}×${u.metadata.height}`:'metadata unavailable'}${u.transcribed?' · captions ready':''} · rights ${esc(u.rights_status)}</option>`).join('');
+  $('#submission-clip').innerHTML='<option value="">Choose a clip</option>'+state.clips.map(c=>`<option value="${esc(c.id)}">${esc(c.title)} · ${esc(c.status)}</option>`).join('');
+  const rows=state.clips.map(c=>`<article class="record-row"><div class="record-main"><h3>${esc(c.title)} <span class="tag ${c.status==='approved'?'green':c.status==='failed'||c.status==='blocked'?'orange':''}">${esc(c.status.replaceAll('_',' '))}</span></h3><p>Source: ${esc(c.source_name)} · ${Number(c.start_seconds).toFixed(1)}s–${Number(c.end_seconds).toFixed(1)}s · Moment ${Number(c.moment_seconds).toFixed(1)}s<br>Quality check: ${esc(c.quality)}${c.caption?`<br>Manual caption override: ${esc(c.caption)}`:''}${c.error?`<br>${c.quality==='manual_check'?'Review note':'Error'}: ${esc(c.error)}`:''}</p>${c.output_path?`<video class="preview" controls src="/media/${encodeURIComponent(c.id)}"><track kind="captions" src="/media/${encodeURIComponent(c.id)}.vtt" srclang="${esc(state.uploads.find(u=>u.id===c.source_path.split('/').pop())?.transcript_language||'en')}" label="Captions" default></video>`:''}</div><div class="record-actions">${c.status!=='approved'?`<button class="button secondary" data-render="${esc(c.id)}">${c.output_path?'Re-render':'Render vertical'}</button>`:''}${c.output_path&&c.status!=='approved'?`<button class="button primary" data-approve="${esc(c.id)}">Approve after preview</button>`:''}</div></article>`).join('');
+  $('#clips-list').innerHTML=rows;
+  $$('[data-render]').forEach(btn=>btn.addEventListener('click',()=>render(btn.dataset.render)));
+  $$('[data-approve]').forEach(btn=>btn.addEventListener('click',()=>approve(btn.dataset.approve)));
+}
+function renderLedger() {
+  $('#ledger-list').innerHTML=state.ledger.map(e=>`<article class="record-row"><div class="record-main"><h3>${esc(e.kind.toUpperCase())} · ${money(e.amount_cents)} <span class="tag">${esc(e.status)}</span> <span class="tag ${e.record_type==='simulated'?'orange':e.verification==='verified'?'green':''}">${esc(e.record_type==='legacy'?'LEGACY · UNVERIFIED':`${e.record_type} · ${e.verification}`)}</span></h3><p>${date(e.occurred_at)}${e.reference?` · Ref ${esc(e.reference)}`:''}${e.evidence_url?` · <a href="${esc(e.evidence_url)}" target="_blank" rel="noreferrer">Evidence</a>`:''}${e.notes?`<br>${esc(e.notes)}`:''}</p></div><div class="record-actions">${e.kind==='payout'&&e.record_type==='actual'&&e.verification==='verified'&&e.status==='paid'?`<button class="button secondary" data-reconcile="${esc(e.id)}">Reconcile</button>`:''}<span class="tag">${esc(e.currency)}</span></div></article>`).join('');
+  $$('[data-reconcile]').forEach(btn=>btn.addEventListener('click',()=>reconcile(btn.dataset.reconcile)));
+  $('#reconciliations-list').innerHTML=state.reconciliations.map(r=>`<article class="record-row"><div class="record-main"><h3>Payout · <span class="tag ${r.status==='matched'?'green':r.status==='variance'?'orange':''}">${esc(r.status)}</span></h3><p>Expected: ${money(r.expected_cents)} · Received: ${money(r.received_cents)} · Difference: ${money(r.difference_cents)}${r.notes?`<br>${esc(r.notes)}`:''}<br>${date(r.created_at)}</p></div></article>`).join('');
+}
+async function reconcile(payout_id) {
+  try { const result=await api('/api/reconciliations',json({payout_id})); await refresh(); toast(`Reconciliation: ${result.status}.`); }
+  catch(e){toast(e.message,true);}
+}
+function renderOps() {
+  $('#tasks-list').innerHTML=state.tasks.map(t=>`<div class="record-row"><div class="record-main"><h3>${esc(t.kind.replaceAll('_',' '))}</h3><p>${esc(t.status)} · ${date(t.created_at)}${t.error?` · ${esc(t.error)}`:''}${t.result?.moments?` · ${t.result.moments.length} candidate moments`:''}${Number.isInteger(t.result?.segment_count)?` · ${t.result.segment_count} speech segments`:''}</p></div><span class="tag ${['queued','running'].includes(t.status)?'orange':t.status==='completed'?'green':''}">${['detect_moments','transcribe_asset','render_clip'].includes(t.kind)?'VIDEO QUEUE':'MANUAL'}</span></div>`).join('');
+  $('#permissions-list').innerHTML=state.permissions.length?state.permissions.map(p=>`<div class="record-row"><div class="record-main"><h3>${esc(p.source_name||p.asset_id||'Rights request')}${p.source_id&&p.asset_id?` → ${esc(p.asset_id)}`:''} <span class="tag ${p.effective_status==='pending'?'orange':p.effective_status==='approved'?'green':''}">${esc(p.effective_status||p.status)}</span></h3><p>${esc(p.rights_basis.replaceAll('_',' '))} · ${esc(p.scope)}${p.expires_at?` · Expires ${date(p.expires_at)}`:''}${p.evidence_url?` · <a href="${esc(p.evidence_url)}" target="_blank" rel="noreferrer">Evidence</a>`:' · Evidence required'}</p>${p.status==='pending'?`<div class="permission-edit"><input data-permission-scope="${esc(p.id)}" value="${esc(p.scope)}" aria-label="Permission scope" placeholder="Scope of permission"><input data-permission-evidence="${esc(p.id)}" value="${esc(p.evidence_url)}" type="url" aria-label="Permission evidence URL" placeholder="https:// evidence URL"><input data-permission-expiry="${esc(p.id)}" value="${p.expires_at?new Date(p.expires_at).toISOString().slice(0,16):''}" type="datetime-local" aria-label="Permission expiry"><button class="button secondary small" data-save-permission="${esc(p.id)}">Save evidence</button><button class="button secondary small" data-permission-decision="rejected" data-id="${esc(p.id)}">Reject</button><button class="button primary small" data-permission-decision="approved" data-id="${esc(p.id)}" ${!p.evidence_url||!p.scope?'disabled':''}>Approve rights</button></div>`:''}</div></div>`).join(''):'<div class="empty-state">No permission requests. Uploads remain unavailable for clipping until rights are approved.</div>';
+  const renewals=state.permissions.filter(p=>['expired','rejected'].includes(p.effective_status||p.status));
+  if(renewals.length) $('#permissions-list').insertAdjacentHTML('beforeend',renewals.map(p=>`<div class="record-row"><div class="record-main"><p>${esc(p.source_name||p.asset_id)} · permission ${esc(p.effective_status||p.status)}</p><button class="button secondary small" data-renew-permission="${esc(p.id)}">Request renewed permission</button></div></div>`).join(''));
+  $('#approvals-list').innerHTML=state.approvals.map(a=>`<div class="record-row"><div class="record-main"><h3>${esc(a.kind)} <span class="tag ${a.status==='approved'?'green':'orange'}">${esc(a.status)}</span></h3><p>${approvalDescription(a)} · ${date(a.created_at)}</p></div>${a.status==='pending'?`<div class="record-actions"><button class="button secondary" data-decision="rejected" data-id="${esc(a.id)}">Reject</button><button class="button primary" data-decision="approved" data-id="${esc(a.id)}">Approve</button></div>`:''}</div>`).join('');
+  $$('[data-decision]').forEach(btn=>btn.addEventListener('click',()=>decide(btn.dataset.id,btn.dataset.decision)));
+  $$('[data-permission-decision]').forEach(btn=>btn.addEventListener('click',()=>decidePermission(btn.dataset.id,btn.dataset.permissionDecision)));
+  $$('[data-save-permission]').forEach(btn=>btn.addEventListener('click',()=>savePermissionEvidence(btn.dataset.savePermission)));
+  $$('[data-renew-permission]').forEach(btn=>btn.addEventListener('click',()=>renewPermission(btn.dataset.renewPermission)));
+  $('#submissions-list').innerHTML=state.submissions.map(s=>`<article class="record-row"><div class="record-main"><h3>${esc(s.platform)} · <span class="tag">${esc(s.status.replaceAll('_',' '))}</span></h3><p>${s.status==='prepared'?'Local preparation record only.':`User-confirmed outcome · ${esc(s.confirmation_note||'No note')}`}<br>Views: ${s.views_count??'UNKNOWN'} · Estimated payout: ${money(s.estimated_payout_cents)} · ${date(s.created_at)}${s.evidence_url?` · <a href="${esc(s.evidence_url)}" target="_blank" rel="noreferrer">Evidence</a>`:''}${s.views_evidence_url?` · <a href="${esc(s.views_evidence_url)}" target="_blank" rel="noreferrer">Views evidence</a>`:''}</p></div></article>`).join('');
+}
+function approvalDescription(approval) {
+  if(!approval.kind.startsWith('campaign_'))return esc(approval.details);
+  let details={};try{details=JSON.parse(approval.details||'{}');}catch{}
+  const evidence=details.rules_url||details.campaign_url;
+  const summary=details.reason?`${details.campaign||'Campaign'}: ${details.reason}`:details.review||`${details.campaign||'Campaign'} · ${details.platform||'Platform unknown'} · ${details.creator||'Creator unknown'}`;
+  const numeric=details.maximum_budget_cents!=null?`Maximum ${money(details.maximum_budget_cents)} · estimate ${money(details.estimated_payout_cents)}`:details.rate_cents!=null?`Rate ${money(details.rate_cents)} per ${esc(details.rate_basis||'unknown basis')} · maximum ${money(details.maximum_budget_cents)} · minimum payout ${money(details.minimum_payout_cents)} · required views ${details.required_views??'UNKNOWN'}`:'';
+  const rules=details.rules?`<br>Rules: <code>${esc(JSON.stringify(details.rules))}</code>`:'';
+  const link=evidence?`<br><a href="${esc(evidence)}" target="_blank" rel="noreferrer">Open supplied campaign evidence</a>`:'';
+  return `${esc(summary)}${numeric?`<br>${numeric}`:''}${rules}${link}`;
+}
+function renderActivity() {
+  const events=[
+    ...state.sources.map(x=>({kind:'Source added',name:x.name,at:x.created_at,icon:'⌕'})),
+    ...state.campaigns.map(x=>({kind:'Campaign recorded',name:x.name,at:x.created_at,icon:'◎'})),
+    ...state.clips.map(x=>({kind:`Clip ${x.status.replaceAll('_',' ')}`,name:x.title,at:x.created_at,icon:'▣'})),
+    ...state.ledger.map(x=>({kind:`${x.kind} recorded · ${money(x.amount_cents)}`,name:x.reference||'Financial ledger',at:x.created_at,icon:'＄'})),
+    ...state.submissions.map(x=>({kind:`Submission ${x.status}`,name:x.platform,at:x.created_at,icon:'↗'})),
+    ...state.approvals.map(x=>({kind:`Approval ${x.status}`,name:x.kind,at:x.created_at,icon:'⌘'})),
+  ].sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0,6);
+  $('#activity-list').innerHTML=events.length?events.map(x=>`<div class="activity-row"><span class="activity-icon">${esc(x.icon)}</span><div><b>${esc(x.kind)}</b><small>${esc(x.name)}</small></div><time>${date(x.at)}</time></div>`).join(''):`<div class="empty-state"><span class="empty-icon">◷</span><b>No activity yet</b><p>Add an authorized source or upload a video to get started.</p><button class="button secondary" data-jump="discover">Explore opportunities</button></div>`;
+  $$('#activity-list [data-jump]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.jump)));
+}
+async function refresh() {
+  try {
+    const [health,summary,sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,discoveries]=await Promise.all([
+      api('/api/health'),api('/api/summary'),api('/api/sources'),api('/api/campaigns'),api('/api/clips'),api('/api/ledger'),api('/api/tasks'),api('/api/approvals'),api('/api/uploads'),api('/api/submissions'),api('/api/reconciliations'),api('/api/adapters'),api('/api/permissions'),api('/api/discoveries')
+    ]);
+    Object.assign(state,{sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,discoveries}); renderMetrics(summary); renderDiscover(); renderClips(); renderLedger(); renderOps(); renderActivity();
+    const caps=health.capabilities||{};
+    $('#health-pill').innerHTML=health.ok?'<i></i> System online':'<i style="background:#d8755b"></i> Storage unavailable';
+    $('#health-app').textContent=`● ${caps.application?.state||'unknown'}`; $('#health-app').className=caps.application?.state==='operational'?'state-good':'state-warn';
+    $('#health-storage').textContent=`${caps.persistent_storage?.state==='operational'?'●':'○'} ${caps.persistent_storage?.state||'unknown'}`; $('#health-storage').className=caps.persistent_storage?.state==='operational'?'state-good':'state-warn';
+    const media=caps.video_rendering;
+    $('#health-ffmpeg').textContent=`${health.ffmpeg?'● Installed':'○ Unavailable'}${media?.operational?' · operational':''}`; $('#health-ffmpeg').className=media?.operational?'state-good':health.ffmpeg?'state-warn':'state-muted';
+    $('#health-ffprobe').textContent=`${health.ffprobe?'● Installed':'○ Unavailable'}${media?.operational?' · operational':''}`; $('#health-ffprobe').className=media?.operational?'state-good':health.ffprobe?'state-warn':'state-muted';
+    const captions=caps.automatic_captions; $('#health-captions').textContent=`${captions?.state||'unavailable'}`; $('#health-captions').className=captions?.state==='operational'?'state-good':captions?.state==='ready'?'state-warn':'state-muted';
+    $('#health-publishing').textContent=`${caps.publishing?.state||'unavailable'}`;
+    $('#health-background').textContent=`${caps.background_processing?.state||'unavailable'}`;
+  } catch (e) { if(e.status===401){$('#auth-gate').hidden=false;$('#health-pill').innerHTML='<i style="background:#d8755b"></i> Sign in required';}else{$('#health-pill').innerHTML='<i style="background:#d8755b"></i> API unavailable';toast(e.message,true);} }
+}
+async function postForm(form, endpoint, mapper) {
+  const data=mapper?mapper(new FormData(form)):Object.fromEntries(new FormData(form));
+  try { await api(endpoint,json(data)); form.reset(); await refresh(); toast('Saved to local workspace.'); }
+  catch(e){toast(e.message,true);}
+}
+async function watchVideoTask(taskId, onComplete) {
+  for(let attempt=0;attempt<600;attempt++) {
+    await new Promise(resolve=>setTimeout(resolve,1000));
+    try {
+      const tasks=await api('/api/tasks'); const task=tasks.find(row=>row.id===taskId);
+      if(!task) return;
+      if(['completed','failed','blocked'].includes(task.status)) { await refresh(); if(task.status==='completed') onComplete?.(task); else toast(task.error||`Video task ${task.status}.`,true); return; }
+    } catch(error) { if(error.status===401) return; }
+  }
+  toast('Video task is still queued; check Operations for its status.',true);
+}
+async function render(id) {
+  try { const r=await api(`/api/clips/${encodeURIComponent(id)}/render`,json({})); toast('Rendering queued. You can follow progress in Operations.'); await refresh(); watchVideoTask(r.task_id,()=>toast('Clip rendered and quality checked. Review the preview before approval.')); }
+  catch(e){toast(e.message,true);}
+}
+async function approve(id) {
+  try { await api(`/api/clips/${encodeURIComponent(id)}/approve`,json({})); await refresh(); toast('Clip approved for your local workflow.'); }
+  catch(e){toast(e.message,true);}
+}
+async function decide(id,decision) {
+  const approval=state.approvals.find(row=>row.id===id);
+  const subject=approval?.kind?.startsWith('campaign_')?'campaign rules, exception, or acceptance request':'rights or operations request';
+  if(!confirm(`${decision==='approved'?'Approve':'Reject'} this ${subject}? Review its evidence and scope first.`))return;
+  try { await api(`/api/approvals/${encodeURIComponent(id)}/decide`,json({decision})); await refresh(); toast(`Request ${decision}.`); }
+  catch(e){toast(e.message,true);}
+}
+async function requestCampaignAcceptance(id) {
+  if(!confirm('Request human acceptance of this eligible campaign? This does not sign a contract or authorize publication.'))return;
+  try { await api(`/api/campaigns/${encodeURIComponent(id)}/accept`,json({confirmed:true})); await refresh(); toast('Campaign acceptance is pending separate human approval.'); }
+  catch(error){toast(error.message,true);}
+}
+async function requestCampaignException(id) {
+  const reason=prompt('Describe the budget-rule exception for a human to review. This cannot waive rights, missing information, or an expired campaign:');
+  if(!reason?.trim())return;
+  try { await api(`/api/campaigns/${encodeURIComponent(id)}/exceptions`,json({reason:reason.trim()})); await refresh(); toast('Budget exception is pending human review.'); }
+  catch(error){toast(error.message,true);}
+}
+async function completeCampaignDetails(id) {
+  const campaign=state.campaigns.find(row=>row.id===id); if(!campaign)return;
+  const current={platform:campaign.platform||'',creator:campaign.creator||'',source_id:campaign.source_id||'',external_id:campaign.external_id||'',campaign_url:campaign.campaign_url||'',rate_cents:campaign.rate_cents,max_budget_cents:campaign.max_budget_cents,minimum_payout_cents:campaign.minimum_payout_cents,required_views:campaign.required_views,rate_basis:campaign.rate_basis||'',deadline_at:campaign.deadline_at||'',submission_conditions:campaign.submission_conditions||'',terms:campaign.terms||''};
+  const raw=prompt('Update verified campaign facts as JSON. Keep missing facts null or blank; use /rules to replace reviewed rule details.',JSON.stringify(current,null,2));
+  if(!raw)return;
+  try { const updates=JSON.parse(raw); await api(`/api/campaigns/${encodeURIComponent(id)}/details`,json(updates)); await refresh(); toast('Campaign details updated; eligibility was recalculated.'); }
+  catch(error){toast(error.message,true);}
+}
+async function reviewCampaignRules(id) {
+  const campaign=state.campaigns.find(row=>row.id===id); if(!campaign)return;
+  const raw=prompt('Enter the structured campaign rules as JSON. Use null for facts that remain unknown.',JSON.stringify(campaign.rules||{},null,2));
+  if(!raw)return;
+  const rulesUrl=prompt('HTTPS evidence URL for these rules:',campaign.rules_url||campaign.campaign_url||'');
+  if(!rulesUrl)return;
+  try { const rules=JSON.parse(raw); await api(`/api/campaigns/${encodeURIComponent(id)}/rules`,json({rules,rules_url:rulesUrl})); await refresh(); toast('Rules sent for human evidence review; eligibility remains blocked until approved.'); }
+  catch(error){toast(error.message,true);}
+}
+async function savePermissionEvidence(id) {
+  const evidence=$(`[data-permission-evidence="${CSS.escape(id)}"]`).value;
+  const scope=$(`[data-permission-scope="${CSS.escape(id)}"]`).value;
+  const expiration=$(`[data-permission-expiry="${CSS.escape(id)}"]`).value;
+  try { await api(`/api/permissions/${encodeURIComponent(id)}/evidence`,json({evidence_url:evidence,scope,expires_at:expiration?new Date(expiration).toISOString():''})); await refresh(); toast('Rights evidence saved for human review.'); }
+  catch(error) { toast(error.message,true); }
+}
+async function decidePermission(id,decision) {
+  if(decision==='approved'&&!confirm('Approve this documented permission for the recorded scope?'))return;
+  try { await api(`/api/permissions/${encodeURIComponent(id)}/decide`,json({decision})); await refresh(); toast(`Rights request ${decision}.`); }
+  catch(error) { toast(error.message,true); }
+}
+async function renewPermission(id) {
+  try { await api(`/api/permissions/${encodeURIComponent(id)}/renew`,json({})); await refresh(); toast('Renewal request created; clipping remains blocked pending approval.'); }
+  catch(error) { toast(error.message,true); }
+}
+$$('.nav-link').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();go(a.dataset.page);}));
+$$('[data-jump]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.jump)));
+window.addEventListener('hashchange',()=>setPage(location.hash.slice(1)));
+$('#refresh').addEventListener('click',refresh);
+$('#source-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/sources',fd=>({name:fd.get('name'),kind:fd.get('kind'),url:fd.get('url'),authorized:fd.has('authorized'),permission_scope:fd.get('permission_scope'),evidence_url:fd.get('evidence_url'),expires_at:fd.get('expires_at')?new Date(fd.get('expires_at')).toISOString():'',notes:fd.get('notes')}));});
+$('#run-discovery').addEventListener('click',async()=>{const button=$('#run-discovery');button.disabled=true;try{const report=await api('/api/discoveries/run',json({}));await refresh();toast(`Checked ${report.checked} feeds; found ${report.new_items} new items${report.errors.length?`; ${report.errors.length} feed errors`:''}.`);}catch(e){toast(e.message,true);}finally{button.disabled=false;}});
+$('#campaign-form').addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget;const fd=new FormData(form);let rules={};try{rules=fd.get('rules').trim()?JSON.parse(fd.get('rules')):{};}catch{toast('Structured rules must be valid JSON.',true);return;}if(fd.get('deadline_at'))fd.set('deadline_at',new Date(fd.get('deadline_at')).toISOString());for(const key of ['rate_cents','max_budget_cents','minimum_payout_cents','required_views'])fd.set(key,fd.get(key)===''?'':String(Number(fd.get(key))));const data=Object.fromEntries(fd);data.rules=rules;try{await api('/api/campaigns',json(data));form.reset();await refresh();toast('Campaign recorded. It remains unaccepted until its checks and human approvals pass.');}catch(error){toast(error.message,true);}});
+$('#add-campaign-shortcut').addEventListener('click',()=>$('#campaign-form input[name="name"]').focus());
+$('#video-file').addEventListener('change',e=>$('#file-name').textContent=e.target.files[0]?.name||'Local upload only · max 500 MB');
+$('#upload-form').addEventListener('submit',async e=>{e.preventDefault();const file=$('#video-file').files[0];if(!file)return;const button=$('button',e.currentTarget);button.disabled=true;button.textContent='Uploading…';try{const fd=new FormData();fd.append('video',file);fd.append('rights_confirmed',$('#upload-form [name="rights_confirmed"]').checked?'yes':'no');fd.append('rights_basis',val(e.currentTarget,'rights_basis'));fd.append('rights_scope',val(e.currentTarget,'rights_scope'));fd.append('evidence_url',val(e.currentTarget,'evidence_url'));fd.append('expires_at',val(e.currentTarget,'expires_at')?new Date(val(e.currentTarget,'expires_at')).toISOString():'');const uploaded=await api('/api/upload',{method:'POST',body:fd});const m=uploaded.metadata;$('#upload-result').textContent=`${uploaded.filename} · ${(uploaded.bytes/1024/1024).toFixed(1)} MB · ${m.width}×${m.height} · ${Number(m.duration_seconds).toFixed(2)}s · ${m.video_codec}${m.audio_codec?` + ${m.audio_codec}`:''} · ${uploaded.validation} · rights review pending`;e.currentTarget.reset();$('#file-name').textContent='Local upload only · max 500 MB';await refresh();toast('Video validated and stored; clipping remains blocked until rights approval.');}catch(err){toast(err.message,true);}finally{button.disabled=false;button.textContent='Upload and request rights review';}});
+$('#campaign-asset-permission-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/permissions',fd=>({source_id:fd.get('source_id'),asset_id:fd.get('asset_id'),rights_basis:'creator_authorization',scope:fd.get('scope'),evidence_url:fd.get('evidence_url')}));});
+$('#clip-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/clips',fd=>({source_id:fd.get('source_id'),campaign_id:fd.get('campaign_id')||null,source_name:state.uploads.find(u=>u.id===fd.get('source_id'))?.filename||'Manual upload',title:fd.get('title'),moment_seconds:Number(fd.get('moment_seconds')),after_seconds:Number(fd.get('after_seconds')),caption:fd.get('caption')}));});
+$('#suggest-moments').addEventListener('click',async()=>{const source_id=$('#clip-source').value;const campaign_id=$('#clip-campaign').value||null;if(!source_id){toast('Upload and select a source video first.',true);return;}const button=$('#suggest-moments');button.disabled=true;button.textContent='Queueing analysis…';try{const task=await api('/api/discover/moments',json({source_id,campaign_id}));$('#moment-suggestions').innerHTML='<div class="validation-note">Audio and visual scene analysis is running in the persistent video queue. Candidates require human review.</div>';toast('Moment analysis queued.');watchVideoTask(task.task_id,async()=>{const moments=await api(`/api/moments?source_id=${encodeURIComponent(source_id)}`);const items=moments.map(m=>`<div class="record-row"><div class="record-main"><h3>${Number(m.seconds).toFixed(1)} seconds · score ${Number(m.score).toFixed(2)}</h3><p>${esc(m.signals.join(' + '))} · FFmpeg detection suggests review only; it does not predict virality.</p></div><button class="button secondary" data-use-moment="${Number(m.seconds)}">Use moment</button></div>`).join('');$('#moment-suggestions').innerHTML=items||'<div class="validation-note">No candidate windows found. Mark a moment manually.</div>';$$('[data-use-moment]').forEach(el=>el.addEventListener('click',()=>{$('#clip-form [name="moment_seconds"]').value=el.dataset.useMoment;$('#clip-form [name="title"]').value=`Detected moment at ${Number(el.dataset.useMoment).toFixed(1)}s`;}));toast(`FFmpeg found ${moments.length} candidate(s). Review the source before clipping.`);});}catch(err){toast(err.message,true);}finally{button.disabled=false;button.textContent='Analyze audio and scene changes';}});
+$('#submission-status').addEventListener('change',e=>{const needs=e.target.value!=='prepared';$('.evidence-field').classList.toggle('hidden',!needs);$('.confirm-field').classList.toggle('hidden',!needs);$$('.campaign-outcome-field').forEach(el=>el.classList.toggle('hidden',!needs));$('.evidence-field input').required=needs;$('.confirm-field input').required=needs;});
+$('#submission-clip').addEventListener('change',e=>{const clip=state.clips.find(row=>row.id===e.target.value);const campaign=state.campaigns.find(row=>row.id===clip?.campaign_id);if(campaign)$('#submission-form [name="platform"]').value=campaign.platform||'';});
+$('#submission-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/submissions',fd=>{const clip=state.clips.find(row=>row.id===fd.get('clip_id'));const campaign_id=clip?.campaign_id||null;return {clip_id:fd.get('clip_id'),campaign_id,platform:fd.get('platform'),status:fd.get('status'),evidence_url:fd.get('evidence_url'),confirmed:fd.has('confirmed'),conditions_confirmed:fd.has('conditions_confirmed'),views_count:fd.get('views_count')===''?null:Number(fd.get('views_count')),views_evidence_url:fd.get('views_evidence_url'),confirmation_note:fd.get('confirmation_note')};});});
+$('#ledger-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/ledger',fd=>({kind:fd.get('kind'),amount_cents:fd.get('amount_cents')===''?null:Number(fd.get('amount_cents')),record_type:fd.get('record_type'),verification:fd.get('verification'),status:fd.get('status'),evidence_url:fd.get('evidence_url'),campaign_id:fd.get('campaign_id')||null,reference:fd.get('reference'),occurred_at:fd.get('occurred_at')?new Date(fd.get('occurred_at')).toISOString():undefined,notes:fd.get('notes')}));});
+$('#ledger-form [name="verification"]').addEventListener('change',e=>{$('#ledger-form [name="evidence_url"]').required=e.target.value==='verified';});
+$('#ledger-form').addEventListener('reset',()=>setTimeout(()=>{$('#ledger-form [name="evidence_url"]').required=$('#ledger-form [name="verification"]').value==='verified';},0));
+$$('[data-open-ledger]').forEach(b=>b.addEventListener('click',()=>{$('#ledger-panel').scrollIntoView({behavior:'smooth'});$('#ledger-form input[name="amount_cents"]').focus();}));
+$('#new-approval').addEventListener('click',async()=>{const kind=prompt('Approval type (e.g. rights_exception, licensing, paid_action):');if(!kind)return;const details=prompt('Describe the action and what must be reviewed:');if(!details)return;try{await api('/api/approvals',json({kind,details}));await refresh();toast('Approval request saved as pending.');}catch(e){toast(e.message,true);}});
+$('#add-task').addEventListener('click',async()=>{const kind=prompt('Manual task type (e.g. review_clip, check_source, prepare_submission):');if(!kind)return;try{await api('/api/tasks',json({kind,payload:{created_manually:true}}));await refresh();toast('Manual task recorded. Video tasks are processed by the background worker.');}catch(e){toast(e.message,true);}});
+async function initialize() {
+  try {
+    const session=await api('/api/auth/status');
+    $('#logout').hidden=!session.required;
+    $('#auth-gate').hidden=!session.required||session.authenticated;
+    if(session.required&&!session.authenticated){$('#health-pill').innerHTML='<i style="background:#e2aa54"></i> Sign in required';return;}
+    setPage(location.hash.slice(1)||'command');
+    await refresh();
+  } catch(error) { $('#health-pill').innerHTML='<i style="background:#d8755b"></i> API unavailable';toast(error.message,true); }
+}
+$('#auth-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('button',event.currentTarget);button.disabled=true;$('#auth-error').textContent='';try{await api('/api/auth/session',json({token:new FormData(event.currentTarget).get('token')}));event.currentTarget.reset();await initialize();}catch(error){$('#auth-error').textContent=error.message;}finally{button.disabled=false;}});
+$('#logout').addEventListener('click',async()=>{try{await api('/api/auth/logout',json({}));await initialize();}catch(error){toast(error.message,true);}});
+setPage(location.hash.slice(1)||'command'); initialize();
+$('.eyebrow').textContent=new Intl.DateTimeFormat('en-US',{weekday:'long',month:'long',day:'numeric'}).format(new Date()).toUpperCase()+' · LOCAL SESSION';
