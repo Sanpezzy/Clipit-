@@ -968,6 +968,57 @@ class ApiTests(unittest.TestCase):
         finally:
             app.DB_PATH=original_path
 
+    def test_phase1_schema_tables_exist(self):
+        expected_tables={"accounts","posts","audio_assets","clip_audio_uses","intake_batches","intake_items","automation_logs","platform_rules"}
+        with app.connect() as db:
+            tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            columns={row[1] for row in db.execute("PRAGMA table_info(source_permissions)")}
+        self.assertTrue(expected_tables.issubset(tables))
+        self.assertTrue({"license_type","allow_edits","allow_voiceover","allow_music","allow_lane_campaign","allow_lane_owned"}.issubset(columns))
+
+    def test_init_db_runs_twice_without_error(self):
+        import sqlite3
+        db_path=Path(self.temp.name)/"twice.sqlite3"
+        original_path=app.DB_PATH
+        try:
+            app.DB_PATH=db_path
+            app.init_db()
+            app.init_db()
+            with app.connect() as db:
+                tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                columns=[row[1] for row in db.execute("PRAGMA table_info(source_permissions)")]
+            self.assertTrue({"accounts","posts","audio_assets","clip_audio_uses","intake_batches","intake_items","automation_logs","platform_rules"}.issubset(tables))
+            self.assertEqual(len(columns),len(set(columns)))
+        finally:
+            app.DB_PATH=original_path
+
+    def test_schema_migration_preserves_old_permissions_and_existing_data(self):
+        import sqlite3
+        legacy_path=Path(self.temp.name)/"legacy-permissions.sqlite3"
+        with sqlite3.connect(legacy_path) as db:
+            db.execute("CREATE TABLE sources(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'manual', authorized INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
+            db.execute("CREATE TABLE permissions(id TEXT PRIMARY KEY, source_id TEXT, asset_id TEXT, rights_basis TEXT NOT NULL, scope TEXT NOT NULL, evidence_url TEXT NOT NULL DEFAULT '', expires_at TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, decided_at TEXT NOT NULL DEFAULT '', FOREIGN KEY(source_id) REFERENCES sources(id) ON DELETE CASCADE, CHECK(source_id IS NOT NULL OR asset_id IS NOT NULL))")
+            db.execute("CREATE TABLE source_permissions(id TEXT PRIMARY KEY, source_id TEXT NOT NULL, creator TEXT NOT NULL, permission_type TEXT NOT NULL CHECK(permission_type IN ('clipping_allowed','campaign','unknown','restricted')), evidence_url TEXT NOT NULL DEFAULT '', evidence_text TEXT NOT NULL DEFAULT '', captured_at TEXT NOT NULL, expires_at TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')), created_at TEXT NOT NULL, decided_at TEXT NOT NULL DEFAULT '', FOREIGN KEY(source_id) REFERENCES sources(id) ON DELETE CASCADE)")
+            db.execute("INSERT INTO sources VALUES('src-old','Legacy creator','manual','','manual',1,'Old notes','2025-01-01T00:00:00+00:00')")
+            db.execute("INSERT INTO permissions VALUES('perm-old','src-old',NULL,'creator_authorization','Legacy scope','https://evidence.example/old','','approved','2025-01-01T00:00:00+00:00','2025-01-02T00:00:00+00:00')")
+            db.execute("INSERT INTO source_permissions VALUES('sp-old','src-old','Legacy creator','clipping_allowed','https://evidence.example/old','Old evidence','2025-01-01T00:00:00+00:00','','approved','2025-01-01T00:00:00+00:00','2025-01-02T00:00:00+00:00')")
+        original_path=app.DB_PATH
+        try:
+            app.DB_PATH=legacy_path
+            app.init_db()
+            app.init_db()
+            with app.connect() as db:
+                permission_columns=[row[1] for row in db.execute("PRAGMA table_info(permissions)")]
+                permission=tuple(db.execute("SELECT id,source_id,asset_id,rights_basis,scope,evidence_url,expires_at,status,created_at,decided_at FROM permissions WHERE id='perm-old'").fetchone())
+                source_permission=tuple(db.execute("SELECT id,source_id,creator,permission_type,evidence_url,evidence_text,captured_at,expires_at,status,created_at,decided_at,license_type,allow_edits,allow_voiceover,allow_music,allow_lane_campaign,allow_lane_owned FROM source_permissions WHERE id='sp-old'").fetchone())
+                source_name=db.execute("SELECT name FROM sources WHERE id='src-old'").fetchone()["name"]
+            self.assertEqual(permission_columns,["id","source_id","asset_id","rights_basis","scope","evidence_url","expires_at","status","created_at","decided_at"])
+            self.assertEqual(permission,("perm-old","src-old",None,"creator_authorization","Legacy scope","https://evidence.example/old","","approved","2025-01-01T00:00:00+00:00","2025-01-02T00:00:00+00:00"))
+            self.assertEqual(source_permission,("sp-old","src-old","Legacy creator","clipping_allowed","https://evidence.example/old","Old evidence","2025-01-01T00:00:00+00:00","","approved","2025-01-01T00:00:00+00:00","2025-01-02T00:00:00+00:00","unknown",0,0,0,0,0))
+            self.assertEqual(source_name,"Legacy creator")
+        finally:
+            app.DB_PATH=original_path
+
     def test_cross_origin_mutations_are_rejected(self):
         conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
         body = json.dumps({"name": "Forged"}).encode()
