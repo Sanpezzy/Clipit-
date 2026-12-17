@@ -24,3 +24,10 @@
 - **Operations/UI:** Added a discovery feed status, a manual “check feeds now” control, and a discovered-items review list. Twitch, Kick, and account/search integrations remain unavailable until separately authorized API connections are implemented.
 - **Recovery:** Feed polling starts with the application and repeats every 30 minutes while the host is running. The persistent discoveries table and unique source/item key preserve intake across restart and deduplicate repeated checks.
 - **Verified:** `python3 -m unittest discover -s tests -v` (48 passed); `python3 -m py_compile app.py tests/test_app.py`; `node --check web/app.js`; `git diff --check`.
+
+## 2026-12-17
+
+- **Documentation audit:** Updated `IMPLEMENTATION_AUDIT.md` to reflect the current repository implementation and the 2026-12-16 checkpoint: read-only RSS/Atom metadata discovery, discovery scheduler/recovery behavior, source permission capture/decisions and rights triage, opportunity scoring, structured campaign rules/eligibility/exception/acceptance approvals, persistent queued analysis, submission evidence guards, publishing unavailability, and ledger/reconciliation limits.
+- **Roadmap:** Added `ROADMAP.md` covering the two profit lanes (campaign payouts and owned-account payouts), the three-layer rules engine (rights gate, platform rules, transformation), a licensed audio library, bulk URL intake with creator-authorized downloads only, and YouTube Shorts as the first posting platform.
+- **Scope:** Documentation only; `app.py`, `web/`, and `tests/` were not modified. No secrets were added.
+- **Verified:** `python3 -m unittest discover -s tests -v` ran 52 tests: 51 passed and 1 failed only because the optional `requirements-asr.txt` runtime is not installed in this environment; the ASR end-to-end test fails explicitly when automatic caption inference cannot be verified.
