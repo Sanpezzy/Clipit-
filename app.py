@@ -51,6 +51,16 @@ CREATE TABLE IF NOT EXISTS media_transcripts(asset_id TEXT PRIMARY KEY, language
 CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY, kind TEXT NOT NULL, target_id TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, decided_at TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS permissions(id TEXT PRIMARY KEY, source_id TEXT, asset_id TEXT, rights_basis TEXT NOT NULL, scope TEXT NOT NULL, evidence_url TEXT NOT NULL DEFAULT '', expires_at TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, decided_at TEXT NOT NULL DEFAULT '', FOREIGN KEY(source_id) REFERENCES sources(id) ON DELETE CASCADE, CHECK(source_id IS NOT NULL OR asset_id IS NOT NULL));
 CREATE TABLE IF NOT EXISTS submissions(id TEXT PRIMARY KEY, clip_id TEXT NOT NULL, campaign_id TEXT, platform TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'prepared', evidence_url TEXT NOT NULL DEFAULT '', confirmation_note TEXT NOT NULL DEFAULT '', views_count INTEGER, views_evidence_url TEXT NOT NULL DEFAULT '', estimated_payout_cents INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(clip_id) REFERENCES clips(id) ON DELETE CASCADE, FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE SET NULL);
+CREATE TABLE IF NOT EXISTS distribution_requests(
+    id TEXT PRIMARY KEY,
+    clip_id TEXT NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+    permission_id TEXT NOT NULL REFERENCES permissions(id) ON DELETE RESTRICT,
+    platform TEXT NOT NULL,
+    scheduled_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    cancelled_at TEXT,
+    UNIQUE(clip_id, platform)
+);
 CREATE TABLE IF NOT EXISTS reconciliations(id TEXT PRIMARY KEY, payout_id TEXT NOT NULL UNIQUE, campaign_id TEXT, expected_cents INTEGER, received_cents INTEGER, difference_cents INTEGER, status TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, FOREIGN KEY(payout_id) REFERENCES ledger(id) ON DELETE CASCADE, FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE SET NULL);
 """
 
@@ -187,7 +197,7 @@ def permission_is_active(row):
     expiry=row["expires_at"]
     if not expiry: return True
     try: return datetime.fromisoformat(expiry.replace("Z","+00:00")) > datetime.now(timezone.utc)
-    except ValueError: return False
+    except (ValueError, TypeError): return False
 
 SOURCE_PERMISSION_TYPES={"clipping_allowed","campaign","unknown","restricted"}
 def source_permission_valid(permission):
@@ -890,6 +900,49 @@ def stop_discovery_scheduler(timeout=2):
     if DISCOVERY_THREAD: DISCOVERY_THREAD.join(timeout=timeout)
     if DISCOVERY_THREAD and not DISCOVERY_THREAD.is_alive(): DISCOVERY_THREAD=None
 
+DISTRIBUTION_PLATFORMS = {"YouTube", "TikTok", "Instagram", "Facebook", "Snapchat", "X"}
+
+def distribution_block_reason(db, clip, permission, platform, scheduled_at):
+    output = Path(clip["output_path"]).resolve() if clip["output_path"] else None
+    if (clip["status"] != "approved" or clip["quality"] != "passed" or
+        not output or not output.is_relative_to(UPLOAD_DIR.resolve()) or not output.is_file()):
+        return "Approve a rendered clip with a passed quality check."
+    asset_id = Path(clip["source_path"]).name
+    if (not permission or permission["asset_id"] != asset_id or not permission_is_active(permission)
+        or not permission["scope"].strip() or not https_evidence(permission["evidence_url"])):
+        return "Review and approve current rights evidence for this clip."
+    if permission["expires_at"] and datetime.fromisoformat(permission["expires_at"].replace("Z", "+00:00")) <= scheduled_at:
+        return "Renew rights before the scheduled time."
+    if clip["campaign_id"]:
+        campaign = db.execute("SELECT platform,deadline_at FROM campaigns WHERE id=?", (clip["campaign_id"],)).fetchone()
+        if not campaign or campaign["platform"].casefold() != platform.casefold():
+            return "Use the platform specified in the campaign rules."
+        if not campaign_is_accepted(clip["campaign_id"], db) or not active_campaign_asset_permission(asset_id, clip["campaign_id"], db):
+            return "Restore campaign acceptance and source-linked rights."
+        if datetime.fromisoformat(campaign["deadline_at"].replace("Z", "+00:00")) <= scheduled_at:
+            return "Choose a time before the campaign deadline."
+    existing = db.execute(
+        "SELECT 1 FROM submissions WHERE clip_id=? AND lower(trim(platform))=lower(?) AND status IN ('submitted','published')",
+        (clip["id"], platform),
+    ).fetchone()
+    if existing:
+        return "A confirmed platform outcome is already recorded for this clip."
+    return ""
+
+def distribution_request_view(db, request):
+    result = dict(request)
+    clip = db.execute("SELECT * FROM clips WHERE id=?", (request["clip_id"],)).fetchone()
+    result["clip_title"] = clip["title"]
+    if request["cancelled_at"]:
+        return {**result, "status": "cancelled", "reason": ""}
+    permission = db.execute("SELECT * FROM permissions WHERE id=?", (request["permission_id"],)).fetchone()
+    reason = distribution_block_reason(
+        db, clip, permission, request["platform"], datetime.fromisoformat(request["scheduled_at"]),
+    )
+    if reason:
+        return {**result, "status": "blocked", "reason": reason}
+    return {**result, "status": "not_connected", "reason": "Connect an approved publishing account for this platform."}
+
 def render_clip(clip_id):
     """Render via locally installed ffmpeg. Never reports success before output validation."""
     ffmpeg = media_binary("ffmpeg")
@@ -1029,6 +1082,11 @@ class Handler(BaseHTTPRequestHandler):
                 },
                 "timestamp":now(),
             }); return
+        if path == "/api/distribution-requests":
+            with connect() as db:
+                requests = db.execute("SELECT * FROM distribution_requests ORDER BY cancelled_at IS NOT NULL, scheduled_at DESC LIMIT 500").fetchall()
+                rows = [distribution_request_view(db, request) for request in requests]
+            self.send_json(rows); return
         if path == "/api/adapters":
             self.send_json([{"kind":a.kind,"label":a.label,"status":"available" if a.configured else "not_connected","manual_entry":a.kind=="manual","discovery_enabled":bool(a.supports_discovery and a.configured)} for a in SOURCE_ADAPTERS.values()]); return
         if path == "/api/discoveries":
@@ -1606,6 +1664,49 @@ class Handler(BaseHTTPRequestHandler):
                     cur=db.execute("UPDATE clips SET status='approved' WHERE id=? AND quality='passed' AND output_path!=''",(clip_id,))
                     if cur.rowcount==0: raise ValueError("Clip must be rendered and quality checked before approval")
                 self.send_json({"status":"approved","id":clip_id}); return
+            if path == "/api/distribution-requests":
+                data = self.read_json()
+                clip_id = required(data, "clip_id", 80)
+                permission_id = required(data, "permission_id", 80)
+                platform = required(data, "platform", 20)
+                if platform not in DISTRIBUTION_PLATFORMS:
+                    raise ValueError("Choose a supported destination platform.")
+                if data.get("scope_confirmed") is not True:
+                    raise ValueError("Review the grant and confirm it covers this destination.")
+                raw_time = validate_expiry(required(data, "scheduled_at", 80))
+                scheduled_at = datetime.fromisoformat(raw_time.replace("Z", "+00:00")).astimezone(timezone.utc)
+                if scheduled_at <= datetime.now(timezone.utc):
+                    raise ValueError("Choose a publishing time in the future.")
+                with connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    clip = db.execute("SELECT * FROM clips WHERE id=?", (clip_id,)).fetchone()
+                    if not clip:
+                        self.send_json({"error": "Clip not found."}, 404); return
+                    permission = db.execute("SELECT * FROM permissions WHERE id=?", (permission_id,)).fetchone()
+                    reason = distribution_block_reason(db, clip, permission, platform, scheduled_at)
+                    if reason:
+                        raise PermissionError(reason)
+                    existing = db.execute("SELECT * FROM distribution_requests WHERE clip_id=? AND platform=?", (clip_id, platform)).fetchone()
+                    if existing and not existing["cancelled_at"]:
+                        self.send_json({"error": "This clip already has a request for this platform. Cancel it before rescheduling."}, 409); return
+                    stamp = scheduled_at.isoformat()
+                    if existing:
+                        request_id = existing["id"]
+                        db.execute("UPDATE distribution_requests SET permission_id=?,scheduled_at=?,cancelled_at=NULL WHERE id=?", (permission_id, stamp, request_id))
+                    else:
+                        request_id = add_record("distribution_requests", {
+                            "clip_id": clip_id, "permission_id": permission_id, "platform": platform, "scheduled_at": stamp,
+                        }, db)["id"]
+                    result = distribution_request_view(db, db.execute("SELECT * FROM distribution_requests WHERE id=?", (request_id,)).fetchone())
+                self.send_json(result, 200 if existing else 201); return
+            match = re.fullmatch(r"/api/distribution-requests/([^/]+)/cancel", path)
+            if match:
+                with connect() as db:
+                    request = db.execute("UPDATE distribution_requests SET cancelled_at=COALESCE(cancelled_at,?) WHERE id=? RETURNING *", (now(), match[1])).fetchone()
+                    if not request:
+                        self.send_json({"error": "Publishing request not found."}, 404); return
+                    result = distribution_request_view(db, request)
+                self.send_json(result); return
             if path.startswith("/api/clips/") and path.endswith("/publish"):
                 raise PermissionError("Publishing integrations are not connected. No publication was attempted.")
             if path.startswith("/api/approvals/") and path.endswith("/decide"):
