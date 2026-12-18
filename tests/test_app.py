@@ -104,6 +104,50 @@ class ApiTests(unittest.TestCase):
         app.media_toolchain_self_test.cache_clear()
         app.media_binary.cache_clear()
 
+    def test_distribution_request_persists_blocks_duplicates_and_rechecks_rights(self):
+        app.UPLOAD_DIR.mkdir(exist_ok=True)
+        asset = app.UPLOAD_DIR / "distribution-source.mp4"
+        permission = self.approve_asset(asset.name)
+        clip = self.create_reviewed_campaign_clip_fixture(asset, None)
+        endpoint = "/api/distribution-requests"
+        scheduled = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
+        body = {
+            "clip_id": clip["id"], "permission_id": permission["id"], "platform": "YouTube",
+            "scheduled_at": scheduled, "scope_confirmed": True,
+        }
+        self.assertEqual(self.request("POST", endpoint, {**body, "scope_confirmed": False})[0], 400)
+        self.assertEqual(self.request("POST", endpoint, {**body, "scheduled_at": "2020-01-01T00:00:00+00:00"})[0], 400)
+        with app.connect() as db:
+            db.execute("UPDATE clips SET quality='failed' WHERE id=?", (clip["id"],))
+        self.assertEqual(self.request("POST", endpoint, body)[0], 403)
+        with app.connect() as db:
+            db.execute("UPDATE clips SET quality='passed' WHERE id=?", (clip["id"],))
+            expires = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+            db.execute("UPDATE permissions SET expires_at=? WHERE id=?", (expires, permission["id"]))
+        self.assertEqual(self.request("POST", endpoint, body)[0], 403)
+        with app.connect() as db:
+            db.execute("UPDATE permissions SET expires_at='' WHERE id=?", (permission["id"],))
+        status, saved = self.request("POST", endpoint, body)
+        self.assertEqual(status, 201, saved)
+        self.assertEqual(saved["status"], "not_connected")
+        self.assertEqual(saved["scheduled_at"], scheduled)
+        self.assertEqual(self.request("POST", endpoint, body)[0], 409)
+        app.init_db()
+        self.assertEqual(self.request("GET", endpoint)[1], [saved])
+        with app.connect() as db:
+            db.execute("UPDATE permissions SET status='rejected' WHERE id=?", (permission["id"],))
+        self.assertEqual(self.request("GET", endpoint)[1][0]["status"], "blocked")
+        status, cancelled = self.request("POST", f"{endpoint}/{saved['id']}/cancel", {})
+        self.assertEqual(status, 200, cancelled)
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertEqual(self.request("POST", endpoint, body)[0], 403)
+        body["permission_id"] = self.approve_asset(asset.name)["id"]
+        status, rescheduled = self.request("POST", endpoint, body)
+        self.assertEqual(status, 200, rescheduled)
+        self.assertEqual(rescheduled["id"], saved["id"])
+        self.assertEqual(rescheduled["status"], "not_connected")
+        self.assertEqual(self.request("GET", "/api/submissions")[1], [])
+
     def test_rss_parser_keeps_metadata_and_ignores_enclosures(self):
         feed=b'''<?xml version="1.0"?><rss version="2.0"><channel><item><guid>video-1</guid><title>GTA RP highlight</title><link>https://video.example/watch/1</link><description>Funny moment</description><enclosure url="https://video.example/media.mp4" type="video/mp4"/></item></channel></rss>'''
         items=app.parse_feed(feed)
