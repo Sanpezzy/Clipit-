@@ -5,7 +5,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
-from youtube_connection import CHANNEL_ENDPOINT, SECRET_NAMES, TOKEN_ENDPOINT, YouTubeConnection
+from youtube_connection import CHANNEL_ENDPOINT, MAX_RECENT_UPLOADS, PLAYLIST_ENDPOINT, SECRET_NAMES, TOKEN_ENDPOINT, YouTubeConnection
 
 
 class YouTubeConnectionTests(unittest.TestCase):
@@ -53,3 +53,34 @@ class YouTubeConnectionTests(unittest.TestCase):
             {"access_token": "test-access-token"}, {"items": [{"id": "UC" + "A" * 22}], "nextPageToken": "more"},
         ]):
             self.assertEqual("error", self.connection.check(True)["status"])
+
+    def test_recent_uploads_use_only_owned_playlist_and_require_rights_review(self):
+        video = {"snippet": {"title": "Owned upload"},
+                 "contentDetails": {"videoId": "AAAAABBBBB1", "videoPublishedAt": "2026-12-18T00:00:00Z"}}
+        channel = {"id": "UC" + "A" * 22, "contentDetails": {"relatedPlaylists": {"uploads": "UU-example"}}}
+        with patch.dict(os.environ, self.config), patch("youtube_connection.request_json", side_effect=[
+            {"access_token": "test-access-token"}, {"items": [channel]},
+            {"items": [video, video, {"snippet": {"title": "Bad"}, "contentDetails": {"videoId": "../bad"}}]},
+        ]) as request:
+            result = self.connection.recent_uploads(True)
+            self.assertEqual(result["status"], "connected")
+            self.assertEqual(result["uploads"], [{
+                "title": "Owned upload", "url": "https://www.youtube.com/watch?v=AAAAABBBBB1",
+                "published_at": "2026-12-18T00:00:00Z", "rights_status": "review_required",
+            }])
+            self.assertNotIn("uploads", self.connection.status(True))
+        playlist = request.call_args_list[-1].args[0]
+        self.assertEqual(PLAYLIST_ENDPOINT, playlist.full_url.split("?")[0])
+        query = parse_qs(urlsplit(playlist.full_url).query)
+        self.assertEqual(query["playlistId"], ["UU-example"])
+        self.assertEqual(query["maxResults"], [str(MAX_RECENT_UPLOADS)])
+
+    def test_uploads_fail_closed_with_missing_connection_or_ambiguous_owner(self):
+        with patch.dict(os.environ, self.config), patch("youtube_connection.request_json") as request:
+            self.assertEqual(self.connection.recent_uploads(False)["uploads"], [])
+            request.assert_not_called()
+            request.side_effect = [{"access_token": "test-access-token"}, {"items": [{"id": "UC" + "A" * 22}] * 2}]
+            result = self.connection.recent_uploads(True)
+            self.assertEqual(result["status"], "error")
+            self.assertEqual(result["uploads"], [])
+            self.assertEqual(request.call_count, 2)

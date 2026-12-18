@@ -1,0 +1,10 @@
+.git
+data
+.runtime
+.models
+.venv
+.secrets
+.env*
+__pycache__
+*.pyc
+tests

@@ -64,3 +64,29 @@ python3 -m unittest discover -s tests -v
 ### Important limits
 
 This is a runnable local development build, not a production deployment. Authentication is an optional single-token access gate, not user or role management. It has no account integrations, broad creator search, campaign marketplace discovery, general background scheduler, or confirmed platform publishing. Feed polling and the video queue run only while the host is running. Tiny-model transcripts can be inaccurate, and scene/audio activity are heuristics; both require human review. Do not upload media unless you have the rights to do so, and do not treat user-entered financial evidence or platform outcomes as independently verified by the external service. Keep real media and financial records out of public repositories.
+
+### Private $0 test preview (not production)
+The Dockerfile is a new isolated, read-only preview of the existing six-screen
+application, not a production service. It requires a strong random
+`CLIPIT_AUTH_TOKEN` (32+ URL-safe characters) configured in the **host's secret
+settings**, never committed. It uses a throwaway SQLite database under /tmp;
+all business-record writes, uploads, external publishing and background jobs
+are blocked. There is no production data migration. Free hosts can sleep,
+restart, or delete local data; do not use the preview for real business records.
+
+For a Render free web service: connect this repository, choose Docker runtime
+and the Free plan; set health path `/api/health/startup`. Supply the required
+login token using the environment/secret settings. Render supplies PORT;
+never select a paid plan or attach a paid disk for this preview.
+
+To verify a Twitch account, register your app's *exact* HTTPS redirect URL:
+`https://<your-deployed-host>/api/connections/twitch/callback` in the official
+Twitch developer console and add CLIPIT_TWITCH_CLIENT_ID,
+CLIPIT_TWITCH_CLIENT_SECRET and CLIPIT_TWITCH_REDIRECT_URI to the host secret
+settings. In Operations, enter the expected Twitch username, select Connect
+Twitch and authorize. A wrong account is rejected. This preview requests no
+additional Twitch scopes and verifies only the OAuth identity; it does not
+discover or publish clips. Tokens stay in process memory and are not persisted;
+reconnect after a restart or token expiration. The user can disconnect on
+the dashboard or in Twitch settings. The permanent deployment still requires
+durable storage, secure credential lifecycle, operational hardening and review.
