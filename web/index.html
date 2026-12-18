@@ -84,11 +84,16 @@
     </section>
 
     <section class="page" id="page-operations"><div class="page-heading"><div><p class="eyebrow">SOURCE HEALTH & CONTROLS</p><h1>Operations</h1><p class="subhead">Manage permissions, queues and safety exceptions.</p></div></div>
-      <div class="alert warning"><span class="alert-icon">!</span><div><b>Manual operation only</b><p>The local video worker runs while this server is running. Sources are records, not live connections; no external intake or publishing is connected.</p></div></div>
+      <article class="panel"><div class="panel-head">
+        <div><h2>Connections</h2><p>YouTube channel verification</p></div>
+        <button type="button" class="button secondary small" id="check-youtube">Check YouTube</button>
+      </div><div class="record-row"><div class="record-main"><h3>YouTube · Source</h3>
+        <p id="youtube-connection" aria-live="polite">Checking status…</p>
+      </div></div></article>
       <div class="content-grid equal"><article class="panel"><div class="panel-head"><div><h2>Connected sources</h2><p>Connection type and recorded permission.</p></div><button class="text-button" data-jump="discover">Add source →</button></div><div id="ops-sources" class="stack-list compact-list"></div></article><article class="panel"><div class="panel-head"><div><h2>Rights & approvals</h2><p>Rights stay blocked until evidence and scope are reviewed.</p></div><button class="button secondary small" id="new-approval">Request review</button></div><div id="permissions-list" class="stack-list compact-list"></div><div id="ops-source-permissions" class="stack-list compact-list"></div><div id="approvals-list" class="stack-list compact-list"></div></article></div>
       <div class="content-grid equal"><article class="panel"><div class="panel-head"><div><h2>Queue</h2><p>Video tasks run in the local queue; other task records need manual action.</p></div><button class="button secondary small" id="add-task">＋ Add task</button></div><div id="tasks-list" class="stack-list compact-list"></div></article><article class="panel"><div class="panel-head"><div><h2>Fallback & safety</h2><p>Manual paths available in this workspace.</p></div></div><div class="health-row"><span>Emergency/manual upload</span><b class="state-good">Available</b></div><div class="health-row"><span>External publishing</span><b class="state-muted">Disabled</b></div><div class="health-row"><span>Rights exceptions</span><b class="state-warn">Approval required</b></div><div class="health-row"><span>Secret storage</span><b class="state-muted">Not configured</b></div><button class="button secondary full top-gap" data-jump="clips">Open upload workflow</button></article></div>
     </section>
-    <footer class="footer">CLIPIT LIVE <span>·</span> Local development build <span>·</span> No external integrations connected</footer>
+    <footer class="footer">CLIPIT LIVE <span>·</span> Local development build</footer>
   </main>
   <section id="auth-gate" class="auth-gate" aria-labelledby="auth-title" hidden>
     <form id="auth-form" class="auth-card"><span class="brand-mark">C</span><p class="eyebrow">PRIVATE WORKSPACE</p><h1 id="auth-title">Sign in to CLIPIT LIVE</h1><p>Enter the workspace access token configured by the server administrator.</p><label>Access token<input name="token" type="password" autocomplete="current-password" required minlength="32"></label><button class="button primary full">Continue</button><div id="auth-error" class="auth-error" role="alert"></div></form>
