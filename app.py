@@ -26,6 +26,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from youtube_connection import YouTubeConnection
+
+youtube_connection = YouTubeConnection()
+
 ROOT = Path(__file__).resolve().parent
 RUNTIME_DIR=ROOT/".runtime"
 if RUNTIME_DIR.is_dir() and str(RUNTIME_DIR) not in sys.path:
@@ -1087,6 +1091,8 @@ class Handler(BaseHTTPRequestHandler):
                 requests = db.execute("SELECT * FROM distribution_requests ORDER BY cancelled_at IS NOT NULL, scheduled_at DESC LIMIT 500").fetchall()
                 rows = [distribution_request_view(db, request) for request in requests]
             self.send_json(rows); return
+        if path == "/api/connections/youtube":
+            self.send_json(youtube_connection.status(len(self.auth_token()) >= 32)); return
         if path == "/api/adapters":
             self.send_json([{"kind":a.kind,"label":a.label,"status":"available" if a.configured else "not_connected","manual_entry":a.kind=="manual","discovery_enabled":bool(a.supports_discovery and a.configured)} for a in SOURCE_ADAPTERS.values()]); return
         if path == "/api/discoveries":
@@ -1664,6 +1670,8 @@ class Handler(BaseHTTPRequestHandler):
                     cur=db.execute("UPDATE clips SET status='approved' WHERE id=? AND quality='passed' AND output_path!=''",(clip_id,))
                     if cur.rowcount==0: raise ValueError("Clip must be rendered and quality checked before approval")
                 self.send_json({"status":"approved","id":clip_id}); return
+            if path == "/api/connections/youtube/check":
+                self.send_json(youtube_connection.check(len(self.auth_token()) >= 32)); return
             if path == "/api/distribution-requests":
                 data = self.read_json()
                 clip_id = required(data, "clip_id", 80)
