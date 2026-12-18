@@ -415,7 +415,37 @@ $('#run-discovery').addEventListener('click',async()=>{const button=$('#run-disc
 $('#campaign-form').addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget;const fd=new FormData(form);let rules={};try{rules=fd.get('rules').trim()?JSON.parse(fd.get('rules')):{};}catch{toast('Structured rules must be valid JSON.',true);return;}if(fd.get('deadline_at'))fd.set('deadline_at',new Date(fd.get('deadline_at')).toISOString());for(const key of ['rate_cents','max_budget_cents','minimum_payout_cents','required_views'])fd.set(key,fd.get(key)===''?'':String(Number(fd.get(key))));const data=Object.fromEntries(fd);data.rules=rules;try{await api('/api/campaigns',json(data));form.reset();await refresh();toast('Campaign recorded. It remains unaccepted until its checks and human approvals pass.');}catch(error){toast(error.message,true);}});
 $('#add-campaign-shortcut').addEventListener('click',()=>{go('campaigns');$('#campaign-form input[name="name"]').focus();});
 $('#video-file').addEventListener('change',e=>$('#file-name').textContent=e.target.files[0]?.name||'Local upload only · max 500 MB');
-$('#upload-form').addEventListener('submit',async e=>{e.preventDefault();const file=$('#video-file').files[0];if(!file)return;const button=$('button',e.currentTarget);button.disabled=true;button.textContent='Uploading…';try{const fd=new FormData();fd.append('video',file);fd.append('rights_confirmed',$('#upload-form [name="rights_confirmed"]').checked?'yes':'no');fd.append('rights_basis',val(e.currentTarget,'rights_basis'));fd.append('rights_scope',val(e.currentTarget,'rights_scope'));fd.append('evidence_url',val(e.currentTarget,'evidence_url'));fd.append('expires_at',val(e.currentTarget,'expires_at')?new Date(val(e.currentTarget,'expires_at')).toISOString():'');const uploaded=await api('/api/upload',{method:'POST',body:fd});const m=uploaded.metadata;$('#upload-result').textContent=`${uploaded.filename} · ${(uploaded.bytes/1024/1024).toFixed(1)} MB · ${m.width}×${m.height} · ${Number(m.duration_seconds).toFixed(2)}s · ${m.video_codec}${m.audio_codec?` + ${m.audio_codec}`:''} · ${uploaded.validation} · rights review pending`;e.currentTarget.reset();$('#file-name').textContent='Local upload only · max 500 MB';await refresh();toast('Video validated and stored; clipping remains blocked until rights approval.');}catch(err){toast(err.message,true);}finally{button.disabled=false;button.textContent='Upload and request rights review';}});
+$('#upload-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const file = $('#video-file', form).files[0];
+  if (!file) return;
+  const button = $('button', form);
+  button.disabled = true;
+  button.textContent = 'Uploading…';
+  try {
+    const data = new FormData();
+    data.append('video', file);
+    data.append('rights_confirmed', $('[name="rights_confirmed"]', form).checked ? 'yes' : 'no');
+    data.append('rights_basis', val(form, 'rights_basis'));
+    data.append('rights_scope', val(form, 'rights_scope'));
+    data.append('evidence_url', val(form, 'evidence_url'));
+    const expiresAt = val(form, 'expires_at');
+    data.append('expires_at', expiresAt ? new Date(expiresAt).toISOString() : '');
+    const uploaded = await api('/api/upload', { method: 'POST', body: data });
+    const m = uploaded.metadata;
+    $('#upload-result').textContent = `${uploaded.filename} · ${(uploaded.bytes/1024/1024).toFixed(1)} MB · ${m.width}×${m.height} · ${Number(m.duration_seconds).toFixed(2)}s · ${m.video_codec}${m.audio_codec?` + ${m.audio_codec}`:''} · ${uploaded.validation} · rights review pending`;
+    form.reset();
+    $('#file-name').textContent = 'Local upload only · max 500 MB';
+    await refresh();
+    toast('Video validated and stored; clipping remains blocked until rights approval.');
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Upload and request rights review';
+  }
+});
 $('#campaign-asset-permission-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/permissions',fd=>({source_id:fd.get('source_id'),asset_id:fd.get('asset_id'),rights_basis:'creator_authorization',scope:fd.get('scope'),evidence_url:fd.get('evidence_url')}));});
 $('#clip-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/clips',fd=>({source_id:fd.get('source_id'),campaign_id:fd.get('campaign_id')||null,source_name:state.uploads.find(u=>u.id===fd.get('source_id'))?.filename||'Manual upload',title:fd.get('title'),moment_seconds:Number(fd.get('moment_seconds')),after_seconds:Number(fd.get('after_seconds')),caption:fd.get('caption')}));});
 $('#suggest-moments').addEventListener('click',async()=>{const source_id=$('#clip-source').value;const campaign_id=$('#clip-campaign').value||null;if(!source_id){toast('Upload and select a source video first.',true);return;}const button=$('#suggest-moments');button.disabled=true;button.textContent='Queueing analysis…';try{const task=await api('/api/discover/moments',json({source_id,campaign_id}));$('#moment-suggestions').innerHTML='<div class="validation-note">Audio and visual scene analysis is running in the persistent video queue. Candidates require human review.</div>';toast('Moment analysis queued.');watchVideoTask(task.task_id,async()=>{const moments=await api(`/api/moments?source_id=${encodeURIComponent(source_id)}`);const items=moments.map(m=>`<div class="record-row"><div class="record-main"><h3>${Number(m.seconds).toFixed(1)} seconds · score ${Number(m.score).toFixed(2)}</h3><p>${esc(m.signals.join(' + '))} · FFmpeg detection suggests review only; it does not predict virality.</p></div><button class="button secondary" data-use-moment="${Number(m.seconds)}">Use moment</button></div>`).join('');$('#moment-suggestions').innerHTML=items||'<div class="validation-note">No candidate windows found. Mark a moment manually.</div>';$$('[data-use-moment]').forEach(el=>el.addEventListener('click',()=>{$('#clip-form [name="moment_seconds"]').value=el.dataset.useMoment;$('#clip-form [name="title"]').value=`Detected moment at ${Number(el.dataset.useMoment).toFixed(1)}s`;}));toast(`FFmpeg found ${moments.length} candidate(s). Review the source before clipping.`);});}catch(err){toast(err.message,true);}finally{button.disabled=false;button.textContent='Analyze audio and scene changes';}});
@@ -466,7 +496,22 @@ async function initialize() {
     await refresh();
   } catch(error) { $('#health-pill').innerHTML='<i style="background:#d8755b"></i> API unavailable';toast(error.message,true); }
 }
-$('#auth-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('button',event.currentTarget);button.disabled=true;$('#auth-error').textContent='';try{await api('/api/auth/session',json({token:new FormData(event.currentTarget).get('token')}));event.currentTarget.reset();await initialize();}catch(error){$('#auth-error').textContent=error.message;}finally{button.disabled=false;}});
+$('#auth-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = $('button', form);
+  button.disabled = true;
+  $('#auth-error').textContent = '';
+  try {
+    await api('/api/auth/session', json({ token: new FormData(form).get('token') }));
+    form.reset();
+    await initialize();
+  } catch (error) {
+    $('#auth-error').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 $('#logout').addEventListener('click',async()=>{try{await api('/api/auth/logout',json({}));await initialize();}catch(error){toast(error.message,true);}});
 const contrast = $('#high-contrast');
 try { contrast.checked = localStorage.getItem('clipit-high-contrast') === 'true'; } catch {}
