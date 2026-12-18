@@ -5,11 +5,18 @@ const money = cents => cents == null ? 'Unavailable' : new Intl.NumberFormat('en
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
 const date = value => { if (!value) return '—'; const d = new Date(value); return Number.isNaN(+d) ? esc(value) : d.toLocaleString(); };
 const toast = (msg, error = false) => { const el = $('#toast'); el.textContent = msg; el.style.background = error ? '#762f28' : ''; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 3000); };
+let youtubeUploadRequest = null;
+function clearYouTubeUploads(message) {
+  youtubeUploadRequest?.abort();
+  $('#youtube-uploads').replaceChildren();
+  $('#youtube-uploads-status').textContent = message;
+}
 async function api(path, options = {}) {
   const response = await fetch(path, options);
   const type = response.headers.get('content-type') || '';
   const data = type.includes('json') ? await response.json() : await response.text();
   if (response.status === 401) {
+    clearYouTubeUploads('Sign in to check your recent uploads.');
     $('#auth-gate').hidden=false;
     $('#auth-error').textContent='Your session is no longer valid. Sign in again, then retry; your form entries have not been cleared.';
     $('#health-pill').innerHTML='<i style="background:#e2aa54"></i> Sign in required';
@@ -374,6 +381,36 @@ window.addEventListener('hashchange',()=>setPage(location.hash.slice(1)));
 $('#refresh').addEventListener('click',refresh);
 $('#source-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/sources',fd=>({name:fd.get('name'),kind:fd.get('kind'),url:fd.get('url'),authorized:fd.has('authorized'),permission_scope:fd.get('permission_scope'),evidence_url:fd.get('evidence_url'),expires_at:fd.get('expires_at')?new Date(fd.get('expires_at')).toISOString():'',notes:fd.get('notes')}));});
 $('#source-permission-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/source-permissions',fd=>({source_id:fd.get('source_id'),creator:fd.get('creator'),permission_type:fd.get('permission_type'),evidence_url:fd.get('evidence_url'),evidence_text:fd.get('evidence_text'),expires_at:fd.get('expires_at')?new Date(fd.get('expires_at')).toISOString():''}));});
+$('#load-youtube-uploads').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const status = $('#youtube-uploads-status');
+  const list = $('#youtube-uploads');
+  const request = new AbortController();
+  youtubeUploadRequest = request;
+  button.disabled = true;
+  list.replaceChildren();
+  status.textContent = 'Checking your authorized channel…';
+  try {
+    const connection = await api('/api/connections/youtube/uploads', {...json({}), signal: request.signal});
+    if (request.signal.aborted) return;
+    renderYouTubeConnection(connection);
+    if (connection.status !== 'connected') {
+      status.textContent = connection.detail;
+      return;
+    }
+    status.textContent = connection.uploads.length
+      ? `${connection.uploads.length} recent uploads. Rights review required for each.`
+      : 'The authorized channel returned no recent uploads.';
+    list.innerHTML = connection.uploads.map(video => `<article class="record-card">
+      <h3>${esc(video.title)}</h3><p>${date(video.published_at)}</p>
+      <a href="${esc(video.url)}" target="_blank" rel="noopener noreferrer">Open on YouTube</a></article>`).join('');
+  } catch (error) {
+    if (!request.signal.aborted) status.textContent = error.message;
+  } finally {
+    youtubeUploadRequest = null;
+    button.disabled = false;
+  }
+});
 $('#run-discovery').addEventListener('click',async()=>{const button=$('#run-discovery');button.disabled=true;try{const report=await api('/api/discoveries/run',json({}));await refresh();toast(`Checked ${report.checked} feeds; found ${report.new_items} new items${report.errors.length?`; ${report.errors.length} feed errors`:''}.`);}catch(e){toast(e.message,true);}finally{button.disabled=false;}});
 $('#campaign-form').addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget;const fd=new FormData(form);let rules={};try{rules=fd.get('rules').trim()?JSON.parse(fd.get('rules')):{};}catch{toast('Structured rules must be valid JSON.',true);return;}if(fd.get('deadline_at'))fd.set('deadline_at',new Date(fd.get('deadline_at')).toISOString());for(const key of ['rate_cents','max_budget_cents','minimum_payout_cents','required_views'])fd.set(key,fd.get(key)===''?'':String(Number(fd.get(key))));const data=Object.fromEntries(fd);data.rules=rules;try{await api('/api/campaigns',json(data));form.reset();await refresh();toast('Campaign recorded. It remains unaccepted until its checks and human approvals pass.');}catch(error){toast(error.message,true);}});
 $('#add-campaign-shortcut').addEventListener('click',()=>{go('campaigns');$('#campaign-form input[name="name"]').focus();});
@@ -424,7 +461,7 @@ async function initialize() {
     const session=await api('/api/auth/status');
     $('#logout').hidden=!session.required;
     $('#auth-gate').hidden=!session.required||session.authenticated;
-    if(session.required&&!session.authenticated){$('#health-pill').innerHTML='<i style="background:#e2aa54"></i> Sign in required';return;}
+    if(session.required&&!session.authenticated){clearYouTubeUploads('Sign in to check your recent uploads.');$('#health-pill').innerHTML='<i style="background:#e2aa54"></i> Sign in required';return;}
     setPage(location.hash.slice(1)||'command');
     await refresh();
   } catch(error) { $('#health-pill').innerHTML='<i style="background:#d8755b"></i> API unavailable';toast(error.message,true); }
