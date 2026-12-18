@@ -1290,7 +1290,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(200); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(body)))
                 self.send_header("Cache-Control","no-store"); self.send_header("Set-Cookie","clipit_twitch_flow="+proof+"; Path="+CALLBACK+"; HttpOnly; SameSite=Lax; Secure; Max-Age=600")
                 self.end_headers(); self.wfile.write(body); return
-            if os.environ.get("CLIPIT_TEST_PREVIEW")=="1" and path != "/api/connections/youtube/check":
+            if os.environ.get("CLIPIT_TEST_PREVIEW")=="1" and path not in {"/api/connections/youtube/check", "/api/connections/youtube/uploads"}:
                 self.send_json({"error":"Read-only test preview: real business records, uploads and automated workflows are disabled."},403); return
             if path == "/api/source-permissions":
                 d=self.read_json(); source_id=d.get("source_id")
@@ -1698,6 +1698,10 @@ class Handler(BaseHTTPRequestHandler):
                     cur=db.execute("UPDATE clips SET status='approved' WHERE id=? AND quality='passed' AND output_path!=''",(clip_id,))
                     if cur.rowcount==0: raise ValueError("Clip must be rendered and quality checked before approval")
                 self.send_json({"status":"approved","id":clip_id}); return
+            if path == "/api/connections/youtube/uploads":
+                if len(self.auth_token()) < 32:
+                    raise PermissionError("Enable private authentication before accessing YouTube uploads.")
+                self.send_json(youtube_connection.recent_uploads(True)); return
             if path == "/api/connections/youtube/check":
                 self.send_json(youtube_connection.check(len(self.auth_token()) >= 32)); return
             if path == "/api/distribution-requests":
