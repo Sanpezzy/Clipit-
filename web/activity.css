@@ -1,1 +1,22 @@
-.activity-row{display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid #f0f1ee}.activity-row:last-child{border:0}.activity-icon{width:28px;height:28px;flex:0 0 28px;border-radius:7px;background:#f0f5ec;display:grid;place-items:center;color:#6b9f50;font-size:14px}.activity-row b{display:block;font-size:10px;font-weight:600}.activity-row small{display:block;color:#969a91;font-size:9px;margin-top:3px}.activity-row time{font-size:8px;color:#a0a49b;margin-left:auto;text-align:right}
+.activity-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.activity-row:last-child { border: 0; }
+.activity-icon {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--purple-bright);
+  display: grid;
+  place-items: center;
+}
+.activity-row > div { min-width: 0; overflow-wrap: anywhere; }
+.activity-row b { display: block; font-size: 14px; font-weight: 600; }
+.activity-row small, .activity-row time { color: var(--muted); font-size: 12px; }
+.activity-row time { margin-left: auto; text-align: right; }
