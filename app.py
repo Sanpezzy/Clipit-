@@ -27,6 +27,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from youtube_connection import YouTubeConnection
+from twitch_connection import TwitchConnection, CALLBACK
+
+twitch_connection = TwitchConnection()
 
 youtube_connection = YouTubeConnection()
 
@@ -1005,6 +1008,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "ClipitLive/0.1"
 
     def log_message(self, fmt, *args):
+        if urlparse(self.path).path == CALLBACK: return
         print(f"[{now()}] {self.address_string()} {fmt % args}")
 
     def send_json(self, data, status=200):
@@ -1048,6 +1052,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == CALLBACK:
+            query = parse_qs(urlparse(self.path).query)
+            proof = next((v for part in self.headers.get("Cookie","").split(";") for k,sep,v in [part.strip().partition("=")] if sep and k=="clipit_twitch_flow"),"")
+            if len(self.auth_token()) >= 32:
+                twitch_connection.complete(query.get("state",[""])[0],proof,query.get("code",[""])[0])
+            self.send_response(303); self.send_header("Location","/#operations")
+            self.send_header("Set-Cookie", "clipit_twitch_flow=; Path="+CALLBACK+"; HttpOnly; SameSite=Lax; Secure; Max-Age=0")
+            self.send_header("Referrer-Policy","no-referrer"); self.send_header("Cache-Control","no-store"); self.end_headers(); return
+        if path == "/api/connections/twitch":
+            if not self.require_auth(): return
+            self.send_json(twitch_connection.view(len(self.auth_token()) >= 32)); return
         if path == "/api/auth/status":
             self.send_json({"required":bool(self.auth_token()),"authenticated":self.authenticated()}); return
         if path.startswith("/api/") and path not in {"/api/health", "/api/health/startup"} and not self.require_auth(): return
@@ -1069,7 +1084,7 @@ class Handler(BaseHTTPRequestHandler):
                 storage_ok=False
             storage_state="operational" if storage_ok else "unavailable"
             self.send_json({
-                "ok":storage_ok,"app":"CLIPIT LIVE","mode":"local",
+                "ok":storage_ok,"app":"CLIPIT LIVE","mode":"private_preview" if os.environ.get("CLIPIT_TEST_PREVIEW")=="1" else "local",
                 "ffmpeg":ffmpeg_installed,"ffprobe":ffprobe_installed,
                 "authentication_required":bool(self.auth_token()),
                 "capabilities":{
@@ -1264,6 +1279,19 @@ class Handler(BaseHTTPRequestHandler):
                 secure="; Secure" if urlparse(origin or "").scheme=="https" or self.headers.get("X-Forwarded-Proto","").split(",",1)[0].strip().lower()=="https" else ""
                 self.send_response(204); self.send_header("Set-Cookie",f"clipit_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"); self.send_header("Cache-Control","no-store"); self.end_headers(); return
             if path.startswith("/api/") and not self.require_auth(): return
+            if path in {"/api/connections/twitch/start","/api/connections/twitch/disconnect"}:
+                if len(self.auth_token()) < 32:
+                    self.send_json({"error":"Enable private authentication first"},403); return
+                if path.endswith("/disconnect"):
+                    twitch_connection.disconnect(); self.send_json(twitch_connection.view(True)); return
+                data=self.read_json()
+                url, proof=twitch_connection.begin(data.get("login"))
+                body=json.dumps({"authorization_url":url}).encode()
+                self.send_response(200); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(body)))
+                self.send_header("Cache-Control","no-store"); self.send_header("Set-Cookie","clipit_twitch_flow="+proof+"; Path="+CALLBACK+"; HttpOnly; SameSite=Lax; Secure; Max-Age=600")
+                self.end_headers(); self.wfile.write(body); return
+            if os.environ.get("CLIPIT_TEST_PREVIEW")=="1" and path != "/api/connections/youtube/check":
+                self.send_json({"error":"Read-only test preview: real business records, uploads and automated workflows are disabled."},403); return
             if path == "/api/source-permissions":
                 d=self.read_json(); source_id=d.get("source_id")
                 if not isinstance(source_id,str) or not source_id: raise ValueError("source_id is required")
@@ -1797,6 +1825,7 @@ def configured_port():
 
 def main():
     token=os.environ.get("CLIPIT_AUTH_TOKEN", "")
+    if os.environ.get("CLIPIT_TEST_PREVIEW")=="1" and not token: raise SystemExit("Private preview requires CLIPIT_AUTH_TOKEN")
     if token and not re.fullmatch(r"[A-Za-z0-9._~-]{32,}",token): raise SystemExit("CLIPIT_AUTH_TOKEN must be at least 32 URL-safe characters")
     host=os.environ.get("CLIPIT_HOST","0.0.0.0"); port=configured_port()
     if port_is_occupied(host,port):
@@ -1806,8 +1835,10 @@ def main():
         raise SystemExit(f"Port {port} is occupied by an unhealthy or unrelated process; refusing to launch a duplicate")
     init_db()
     server=ThreadingHTTPServer((host,port),Handler)
-    start_background_worker()
-    start_discovery_scheduler()
+    if os.environ.get("CLIPIT_TEST_PREVIEW")!="1":
+        start_background_worker()
+        start_discovery_scheduler()
+    threading.Thread(target=twitch_connection.monitor,daemon=True).start()
     print(f"CLIPIT LIVE listening on http://{host}:{port}; local data: {DATA_DIR}",flush=True)
     server.serve_forever()
 

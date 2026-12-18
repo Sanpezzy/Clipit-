@@ -130,6 +130,22 @@ async function reconcile(payout_id) {
   try { const result=await api('/api/reconciliations',json({payout_id})); await refresh(); toast(`Reconciliation: ${result.status}.`); }
   catch(e){toast(e.message,true);}
 }
+function renderTwitchConnection(connection) {
+  $('#twitch-connection').textContent=[connection.status.replaceAll('_',' '), connection.login ? '@'+connection.login : '', connection.detail].filter(Boolean).join(' · ');
+  $('#connect-twitch').disabled=!connection.configured||connection.status==='connected';
+  $('#disconnect-twitch').hidden=connection.status!=='connected';
+}
+$('#twitch-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const data=await api('/api/connections/twitch/start', json({login:$('#twitch-login').value.trim()}));
+    location.assign(data.authorization_url);
+  } catch(e) { toast(e.message,true); }
+});
+$('#disconnect-twitch').addEventListener('click', async () => {
+  try { renderTwitchConnection(await api('/api/connections/twitch/disconnect',json({}))); }
+  catch(e) { toast(e.message,true); }
+});
 function renderYouTubeConnection(connection) {
   const labels = {not_connected: 'Not connected', unconfirmed: 'Unconfirmed', connected: 'Connected', expired: 'Expired', error: 'Error'};
   const parts = [labels[connection.status] || 'Unknown', connection.detail];
@@ -174,10 +190,11 @@ function renderActivity() {
 }
 async function refresh() {
   try {
-    const [health,summary,sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,sourcePermissions,discoveries,distributionRequests,youtubeConnection]=await Promise.all([
-      api('/api/health'),api('/api/summary'),api('/api/sources'),api('/api/campaigns'),api('/api/clips'),api('/api/ledger'),api('/api/tasks'),api('/api/approvals'),api('/api/uploads'),api('/api/submissions'),api('/api/reconciliations'),api('/api/adapters'),api('/api/permissions'),api('/api/source-permissions'),api('/api/discoveries'),api('/api/distribution-requests'),api('/api/connections/youtube')
+    const [health,summary,sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,sourcePermissions,discoveries,distributionRequests,youtubeConnection,twitchConnection]=await Promise.all([
+      api('/api/health'),api('/api/summary'),api('/api/sources'),api('/api/campaigns'),api('/api/clips'),api('/api/ledger'),api('/api/tasks'),api('/api/approvals'),api('/api/uploads'),api('/api/submissions'),api('/api/reconciliations'),api('/api/adapters'),api('/api/permissions'),api('/api/source-permissions'),api('/api/discoveries'),api('/api/distribution-requests'),api('/api/connections/youtube'),api('/api/connections/twitch')
     ]);
-    Object.assign(state,{sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,sourcePermissions,discoveries,distributionRequests}); renderMetrics(summary); renderDiscover(); renderClips(); renderDistributionRequests(); renderLedger(); renderOps(); renderYouTubeConnection(youtubeConnection); renderActivity();
+    Object.assign(state,{sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,sourcePermissions,discoveries,distributionRequests}); renderMetrics(summary); renderDiscover(); renderClips(); renderDistributionRequests(); renderLedger(); renderOps(); renderYouTubeConnection(youtubeConnection); renderTwitchConnection(twitchConnection); renderActivity();
+    $('#test-preview-banner').hidden=health.mode!=='private_preview';
     const caps=health.capabilities||{};
     $('#health-pill').innerHTML=health.ok?'<i></i> System online':'<i style="background:#d8755b"></i> Storage unavailable';
     $('#health-app').textContent=`● ${caps.application?.state||'unknown'}`; $('#health-app').className=caps.application?.state==='operational'?'state-good':'state-warn';
