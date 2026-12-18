@@ -84,6 +84,43 @@ function renderClips() {
   $$('[data-render]').forEach(btn=>btn.addEventListener('click',()=>render(btn.dataset.render)));
   $$('[data-approve]').forEach(btn=>btn.addEventListener('click',()=>approve(btn.dataset.approve)));
 }
+function renderDistributionRequests() {
+  const form = $('#distribution-request-form');
+  const clips = form.elements.clip_id;
+  const selected = clips.value;
+  clips.innerHTML = '<option value="">Choose a reviewed clip</option>' + state.clips
+    .filter(clip => clip.status === 'approved' && clip.quality === 'passed')
+    .map(clip => `<option value="${esc(clip.id)}">${esc(clip.title)}</option>`).join('');
+  if ([...clips.options].some(option => option.value === selected)) clips.value = selected;
+  renderDistributionPermissions();
+  const list = $('#distribution-request-list');
+  const labels = {blocked: 'Blocked', not_connected: 'Not connected', cancelled: 'Cancelled'};
+  list.innerHTML = state.distributionRequests.map(request => `
+    <article class="record-row">
+      <div class="record-main"><h3>${esc(request.clip_title)} · ${esc(request.platform)}</h3>
+        <p>${date(request.scheduled_at)} · ${esc(labels[request.status] || request.status)}</p>
+        <p>${esc(request.reason)}</p></div>
+      ${request.status !== 'cancelled' ? `<button class="button secondary" data-cancel-distribution="${esc(request.id)}">Cancel request</button>` : ''}
+    </article>`).join('');
+  $$('[data-cancel-distribution]', list).forEach(button => button.addEventListener('click', async () => {
+    try {
+      await api(`/api/distribution-requests/${encodeURIComponent(button.dataset.cancelDistribution)}/cancel`, json({}));
+      await refresh();
+      toast('Publishing request cancelled.');
+    } catch (error) { toast(error.message, true); }
+  }));
+}
+function renderDistributionPermissions() {
+  const form = $('#distribution-request-form');
+  const clip = state.clips.find(item => item.id === form.elements.clip_id.value);
+  const assetId = clip?.source_path?.split('/').pop();
+  const picker = form.elements.permission_id;
+  const selected = picker.value;
+  picker.innerHTML = '<option value="">Choose an approved rights record</option>' + state.permissions
+    .filter(permission => assetId && permission.asset_id === assetId && permission.effective_status === 'approved')
+    .map(permission => `<option value="${esc(permission.id)}">${esc(permission.scope)}</option>`).join('');
+  if ([...picker.options].some(option => option.value === selected)) picker.value = selected;
+}
 function renderLedger() {
   $('#ledger-list').innerHTML=state.ledger.map(e=>`<article class="record-row"><div class="record-main"><h3>${esc(e.kind.toUpperCase())} · ${money(e.amount_cents)} <span class="tag">${esc(e.status)}</span> <span class="tag ${e.record_type==='simulated'?'orange':e.verification==='verified'?'green':''}">${esc(e.record_type==='legacy'?'LEGACY · UNVERIFIED':`${e.record_type} · ${e.verification}`)}</span></h3><p>${date(e.occurred_at)}${e.reference?` · Ref ${esc(e.reference)}`:''}${e.evidence_url?` · <a href="${esc(e.evidence_url)}" target="_blank" rel="noreferrer">Evidence</a>`:''}${e.notes?`<br>${esc(e.notes)}`:''}</p></div><div class="record-actions">${e.kind==='payout'&&e.record_type==='actual'&&e.verification==='verified'&&e.status==='paid'?`<button class="button secondary" data-reconcile="${esc(e.id)}">Reconcile</button>`:''}<span class="tag">${esc(e.currency)}</span></div></article>`).join('');
   $$('[data-reconcile]').forEach(btn=>btn.addEventListener('click',()=>reconcile(btn.dataset.reconcile)));
@@ -130,10 +167,10 @@ function renderActivity() {
 }
 async function refresh() {
   try {
-    const [health,summary,sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,sourcePermissions,discoveries]=await Promise.all([
-      api('/api/health'),api('/api/summary'),api('/api/sources'),api('/api/campaigns'),api('/api/clips'),api('/api/ledger'),api('/api/tasks'),api('/api/approvals'),api('/api/uploads'),api('/api/submissions'),api('/api/reconciliations'),api('/api/adapters'),api('/api/permissions'),api('/api/source-permissions'),api('/api/discoveries')
+    const [health,summary,sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,sourcePermissions,discoveries,distributionRequests]=await Promise.all([
+      api('/api/health'),api('/api/summary'),api('/api/sources'),api('/api/campaigns'),api('/api/clips'),api('/api/ledger'),api('/api/tasks'),api('/api/approvals'),api('/api/uploads'),api('/api/submissions'),api('/api/reconciliations'),api('/api/adapters'),api('/api/permissions'),api('/api/source-permissions'),api('/api/discoveries'),api('/api/distribution-requests')
     ]);
-    Object.assign(state,{sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,sourcePermissions,discoveries}); renderMetrics(summary); renderDiscover(); renderClips(); renderLedger(); renderOps(); renderActivity();
+    Object.assign(state,{sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,sourcePermissions,discoveries,distributionRequests}); renderMetrics(summary); renderDiscover(); renderClips(); renderDistributionRequests(); renderLedger(); renderOps(); renderActivity();
     const caps=health.capabilities||{};
     $('#health-pill').innerHTML=health.ok?'<i></i> System online':'<i style="background:#d8755b"></i> Storage unavailable';
     $('#health-app').textContent=`● ${caps.application?.state||'unknown'}`; $('#health-app').className=caps.application?.state==='operational'?'state-good':'state-warn';
@@ -270,6 +307,27 @@ $('#campaign-asset-permission-form').addEventListener('submit',e=>{e.preventDefa
 $('#clip-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/clips',fd=>({source_id:fd.get('source_id'),campaign_id:fd.get('campaign_id')||null,source_name:state.uploads.find(u=>u.id===fd.get('source_id'))?.filename||'Manual upload',title:fd.get('title'),moment_seconds:Number(fd.get('moment_seconds')),after_seconds:Number(fd.get('after_seconds')),caption:fd.get('caption')}));});
 $('#suggest-moments').addEventListener('click',async()=>{const source_id=$('#clip-source').value;const campaign_id=$('#clip-campaign').value||null;if(!source_id){toast('Upload and select a source video first.',true);return;}const button=$('#suggest-moments');button.disabled=true;button.textContent='Queueing analysis…';try{const task=await api('/api/discover/moments',json({source_id,campaign_id}));$('#moment-suggestions').innerHTML='<div class="validation-note">Audio and visual scene analysis is running in the persistent video queue. Candidates require human review.</div>';toast('Moment analysis queued.');watchVideoTask(task.task_id,async()=>{const moments=await api(`/api/moments?source_id=${encodeURIComponent(source_id)}`);const items=moments.map(m=>`<div class="record-row"><div class="record-main"><h3>${Number(m.seconds).toFixed(1)} seconds · score ${Number(m.score).toFixed(2)}</h3><p>${esc(m.signals.join(' + '))} · FFmpeg detection suggests review only; it does not predict virality.</p></div><button class="button secondary" data-use-moment="${Number(m.seconds)}">Use moment</button></div>`).join('');$('#moment-suggestions').innerHTML=items||'<div class="validation-note">No candidate windows found. Mark a moment manually.</div>';$$('[data-use-moment]').forEach(el=>el.addEventListener('click',()=>{$('#clip-form [name="moment_seconds"]').value=el.dataset.useMoment;$('#clip-form [name="title"]').value=`Detected moment at ${Number(el.dataset.useMoment).toFixed(1)}s`;}));toast(`FFmpeg found ${moments.length} candidate(s). Review the source before clipping.`);});}catch(err){toast(err.message,true);}finally{button.disabled=false;button.textContent='Analyze audio and scene changes';}});
 $('#submission-status').addEventListener('change',e=>{const needs=e.target.value!=='prepared';$('.evidence-field').classList.toggle('hidden',!needs);$('.confirm-field').classList.toggle('hidden',!needs);$$('.campaign-outcome-field').forEach(el=>el.classList.toggle('hidden',!needs));$('.evidence-field input').required=needs;$('.confirm-field input').required=needs;});
+$('#distribution-request-form').addEventListener('change', event => {
+  if (event.target.name === 'clip_id') renderDistributionPermissions();
+  if (['clip_id', 'platform', 'permission_id'].includes(event.target.name)) {
+    event.currentTarget.elements.scope_confirmed.checked = false;
+  }
+});
+$('#distribution-request-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = new FormData(form);
+  try {
+    await api('/api/distribution-requests', json({
+      clip_id: data.get('clip_id'), platform: data.get('platform'),
+      permission_id: data.get('permission_id'), scope_confirmed: data.has('scope_confirmed'),
+      scheduled_at: new Date(data.get('scheduled_at')).toISOString(),
+    }));
+    form.reset();
+    await refresh();
+    toast('Publishing request saved.');
+  } catch (error) { toast(error.message, true); }
+});
 $('#submission-clip').addEventListener('change',e=>{const clip=state.clips.find(row=>row.id===e.target.value);const campaign=state.campaigns.find(row=>row.id===clip?.campaign_id);if(campaign)$('#submission-form [name="platform"]').value=campaign.platform||'';});
 $('#submission-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/submissions',fd=>{const clip=state.clips.find(row=>row.id===fd.get('clip_id'));const campaign_id=clip?.campaign_id||null;return {clip_id:fd.get('clip_id'),campaign_id,platform:fd.get('platform'),status:fd.get('status'),evidence_url:fd.get('evidence_url'),confirmed:fd.has('confirmed'),conditions_confirmed:fd.has('conditions_confirmed'),views_count:fd.get('views_count')===''?null:Number(fd.get('views_count')),views_evidence_url:fd.get('views_evidence_url'),confirmation_note:fd.get('confirmation_note')};});});
 $('#ledger-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/ledger',fd=>({kind:fd.get('kind'),amount_cents:fd.get('amount_cents')===''?null:Number(fd.get('amount_cents')),record_type:fd.get('record_type'),verification:fd.get('verification'),status:fd.get('status'),evidence_url:fd.get('evidence_url'),campaign_id:fd.get('campaign_id')||null,reference:fd.get('reference'),occurred_at:fd.get('occurred_at')?new Date(fd.get('occurred_at')).toISOString():undefined,notes:fd.get('notes')}));});
