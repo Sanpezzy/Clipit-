@@ -861,8 +861,8 @@ def recover_interrupted_video_tasks():
 def start_background_worker():
     global WORKER_THREAD
     with WORKER_LOCK:
-        recover_interrupted_video_tasks()
         if WORKER_THREAD and WORKER_THREAD.is_alive(): return WORKER_THREAD
+        recover_interrupted_video_tasks()
         WORKER_THREAD=threading.Thread(target=background_worker,name="clipit-video-worker",daemon=True)
         WORKER_THREAD.start()
         return WORKER_THREAD

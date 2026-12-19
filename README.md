@@ -45,6 +45,12 @@ Run the automated API and full video/ASR pipeline tests after installing the opt
 python3 -m unittest discover -s tests -v
 ```
 
+### Single-host container trial
+
+Set a private, URL-safe `CLIPIT_AUTH_TOKEN` of at least 32 characters in your environment, then run `docker compose up -d --build`. This profile binds the app to `127.0.0.1:3001`, starts the video worker, and stores SQLite, uploads, and renders on the `clipit_data` named volume. Use one CLIPIT process per volume. Reuse the same Compose project and keep the volume when rebuilding. `docker compose down -v` deletes the volume.
+
+Back up the volume with the service stopped before moving it to another host. Use the same internal mount path so existing clip paths resolve. Twitch authorization is still in memory and requires reconnecting after a restart. This profile is for private testing and has no public endpoint.
+
 ### Current capabilities
 
 - Record sources and campaigns, including a GTA 6 campaign idea. Feed discovery only runs for HTTPS RSS/Atom sources explicitly added by the operator; no sources are preloaded.

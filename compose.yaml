@@ -1,0 +1,21 @@
+services:
+  clipit:
+    build: .
+    restart: unless-stopped
+    environment:
+      CLIPIT_TEST_PREVIEW: "0"
+      CLIPIT_AUTH_TOKEN: "${CLIPIT_AUTH_TOKEN:?Set a private CLIPIT_AUTH_TOKEN before starting}"
+      CLIPIT_DATA_DIR: /var/lib/clipit
+      CLIPIT_PORT: "3001"
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - clipit_data:/var/lib/clipit
+    healthcheck:
+      test: ["CMD", "python3", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:3001/api/health/startup', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  clipit_data:

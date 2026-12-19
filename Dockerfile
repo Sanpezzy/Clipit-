@@ -1,5 +1,8 @@
 FROM python:3.12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 clipit
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 clipit \
+    && install -d -m 0700 -o clipit -g clipit /var/lib/clipit
 WORKDIR /app
 COPY requirements-asr.txt ./
 RUN python3 -m pip install --no-cache-dir -r requirements-asr.txt \
