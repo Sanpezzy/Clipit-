@@ -51,18 +51,34 @@
     </section>
 
     <section class="page" id="page-discover"><div class="page-heading"><div><p class="eyebrow">OPPORTUNITY PIPELINE</p><h1>Discover</h1><p class="subhead">Find opportunities and check source permissions.</p></div><button class="button primary" id="add-campaign-shortcut">＋ New campaign</button></div>
+      <div class="channel-discovery" role="region" aria-labelledby="channel-discovery-title">
+        <div class="panel-head"><div><h2 id="channel-discovery-title">Connected channels</h2>
+          <p>Find footage on your verified accounts. Review reuse rights before clipping.</p></div>
+          <button class="text-button" type="button" data-jump="connections">Manage connections</button>
+        </div>
+        <div class="channel-discovery-grid">
+          <article class="panel channel-panel">
+            <div class="panel-head"><div><h3>Recent YouTube uploads</h3></div>
+              <button class="button secondary small" id="load-youtube-uploads" type="button">Check uploads</button>
+            </div>
+            <p id="youtube-uploads-status" role="status">Check uploads to see recent videos from the connected channel.</p>
+            <div id="youtube-uploads" class="channel-results"></div>
+          </article>
+          <article class="panel channel-panel">
+            <div class="panel-head"><div><h3>Recent Twitch broadcasts</h3></div>
+              <button class="button secondary small" id="load-twitch-videos" type="button">Check broadcasts</button>
+            </div>
+            <p id="twitch-videos-status" role="status">Check broadcasts to see public archives from the connected account.</p>
+            <div id="twitch-videos" class="channel-results"></div>
+          </article>
+        </div>
+      </div>
       <div class="alert warning"><span class="alert-icon">!</span><div><b>Public metadata discovery is active for configured feeds</b><p>CLIPIT checks explicitly added HTTPS RSS and YouTube channel feeds every 30 minutes. Discovery does not grant reuse rights: items stay in review, and no media is downloaded or processed.</p></div></div>
       <div class="content-grid equal"><article class="panel form-panel"><div class="panel-head"><div><h2>Connect a source</h2><p>Record a creator or feed; permission needs separate approval.</p></div></div><form id="source-form" class="form-grid"><label>Source or creator name<input name="name" required maxlength="120" placeholder="Creator, channel, or feed"></label><label>Source type<select name="kind"><option value="manual">Manual / creator</option><option value="youtube">YouTube channel (record only)</option><option value="twitch">Twitch (record only)</option><option value="kick">Kick (record only)</option><option value="rss">RSS / YouTube channel feed (monitor)</option></select></label><label class="span-2">URL <span class="optional">optional</span><input name="url" type="url" placeholder="HTTPS feed URL for RSS monitoring"></label><label class="checkline span-2"><input type="checkbox" name="authorized"> Request a rights review for this source</label><label class="span-2">Permission scope<input name="permission_scope" maxlength="1000" placeholder="Allowed content, platforms, and uses"></label><label class="span-2">Permission evidence<input name="evidence_url" type="url" placeholder="https://…"></label><label class="span-2">Permission expires <span class="optional">optional</span><input name="expires_at" type="datetime-local"></label><label class="span-2">Notes<textarea name="notes" rows="2" placeholder="Permission reference or follow-up notes"></textarea></label><div class="span-2 form-foot"><span class="muted">A rights request remains blocked until evidence is reviewed.</span><button class="button primary">Save source</button></div></form></article></div>
-      <article class="panel">
-        <div class="panel-head"><div><h2>Recent YouTube uploads</h2><p>Browse videos from your authorized YouTube channel. Each video still needs rights review before clipping.</p></div>
-        <button class="button secondary small" id="load-youtube-uploads" type="button">Check uploads</button></div>
-        <p id="youtube-uploads-status" role="status">Check uploads to see recent videos from the connected channel.</p>
-        <div id="youtube-uploads" class="record-grid"></div>
-      </article>
       <div class="section-row"><div><h2>Discovered items</h2><p>Read-only feed metadata. Establish source rights before scoring or approving processing.</p></div><button class="button secondary small" id="run-discovery">Check feeds now</button></div><div id="discovery-list" class="record-grid"></div>
       <div class="section-row"><div><h2>Source discovery permissions</h2><p>Record and decide whether a source allows clipping, campaign use, or is restricted/unknown.</p></div></div>
       <div class="content-grid equal"><article class="panel form-panel"><div class="panel-head"><div><h2>Record source permission</h2><p>Clipping or campaign permissions require an HTTPS evidence URL or written evidence.</p></div></div><form id="source-permission-form" class="form-grid"><label class="span-2">Source<select name="source_id" id="source-permission-source" required><option value="">Choose a recorded source</option></select></label><label>Creator or channel <span class="optional">optional</span><input name="creator" maxlength="160" placeholder="Defaults to source name"></label><label>Permission type<select name="permission_type"><option value="unknown">Unknown (blocks processing)</option><option value="clipping_allowed">Clipping allowed</option><option value="campaign">Campaign authorized</option><option value="restricted">Restricted (blocks processing)</option></select></label><label class="span-2">Evidence URL <span class="optional">HTTPS</span><input name="evidence_url" type="url" maxlength="1000" placeholder="https://…"></label><label class="span-2">Evidence notes <span class="optional">or written grant</span><textarea name="evidence_text" rows="2" maxlength="4000" placeholder="Quoted creator grant, license text, or restriction note"></textarea></label><label class="span-2">Expires <span class="optional">optional</span><input name="expires_at" type="datetime-local"></label><div class="span-2 form-foot"><span class="muted">Saved as pending until a human approves or rejects it.</span><button class="button primary">Request source permission</button></div></form></article><article class="panel"><div class="panel-head"><div><h2>Discovery permission reviews</h2><p>Approve or reject recorded source rights for RSS discovery triage.</p></div></div><div id="source-permissions-list" class="stack-list compact-list"></div></article></div>
-      <div class="section-row"><div><h2>Source adapters</h2><p>RSS feeds are monitored. YouTube, Twitch, and Kick account integrations still require an authorized provider connection.</p></div></div><div id="adapter-list" class="record-grid"></div>
+      <div class="section-row"><div><h2>Source adapters</h2><p>RSS feeds are monitored separately from connected-channel lookups.</p></div></div><div id="adapter-list" class="record-grid"></div>
       <div class="section-row"><h2>Recorded sources</h2></div><div id="discover-list" class="record-grid"></div>
     </section>
 
