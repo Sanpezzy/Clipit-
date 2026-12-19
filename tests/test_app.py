@@ -758,15 +758,33 @@ class ApiTests(unittest.TestCase):
         self.assertGreater(metadata["duration_seconds"],10)
         self.assertTrue(metadata["has_audio"])
 
-        # Upload generated FFmpeg test patterns as original footage, then pass the real human rights gate.
+        _, feed=self.request("POST","/api/sources",{"kind":"rss","name":"Authorized fixture channel","url":"https://feeds.example/authorized"})
+        item={"external_id":"authorized-fixture","title":"Authorized speech fixture","url":"https://video.example/authorized","summary":"","published_at":""}
+        with patch.object(app.SOURCE_ADAPTERS["rss"],"discover",return_value=[item]):
+            app.run_discovery_cycle(feed["id"])
+        discovery=self.request("GET","/api/discoveries")[1][0]
+
+        # Attach the generated file to a discovered item and pass both rights gates.
         boundary="ENDTOENDCLIPIT"
-        fields=[("rights_confirmed","yes"),("rights_basis","license"),("rights_scope","Automated test-only synthetic video and upstream Whisper speech fixture"),("evidence_url","https://github.com/openai/whisper/blob/main/tests/test_transcribe.py")]
+        fields=[("discovery_id",discovery["id"]),("rights_confirmed","yes"),("rights_basis","license"),("rights_scope","Automated test-only synthetic video and upstream Whisper speech fixture"),("evidence_url","https://github.com/openai/whisper/blob/main/tests/test_transcribe.py")]
         body=b"".join(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n".encode() for key,value in fields)
         body+=f"--{boundary}\r\nContent-Disposition: form-data; name=\"video\"; filename=\"generated-original.mp4\"\r\nContent-Type: video/mp4\r\n\r\n".encode()+source.read_bytes()+f"\r\n--{boundary}--\r\n".encode()
-        upload_conn=HTTPConnection("127.0.0.1",self.port,timeout=10)
-        upload_conn.request("POST","/api/upload",body,{"Content-Type":f"multipart/form-data; boundary={boundary}","Content-Length":str(len(body))})
-        upload_response=upload_conn.getresponse(); upload=json.loads(upload_response.read()); upload_conn.close()
-        self.assertEqual(upload_response.status,201,upload)
+        def upload_fixture():
+            conn=HTTPConnection("127.0.0.1",self.port,timeout=10)
+            try:
+                conn.request("POST","/api/upload",body,{"Content-Type":f"multipart/form-data; boundary={boundary}","Content-Length":str(len(body))})
+                response=conn.getresponse()
+                return response.status,json.loads(response.read())
+            finally:
+                conn.close()
+        self.assertEqual(upload_fixture()[0],403)
+        _, grant=self.request("POST","/api/source-permissions",{"source_id":feed["id"],"permission_type":"clipping_allowed","evidence_url":"https://evidence.example/fixture-grant"})
+        self.assertEqual(self.request("POST",f"/api/source-permissions/{grant['id']}/decide",{"decision":"approved"})[0],200)
+        self.assertEqual(upload_fixture()[0],403)
+        self.assertEqual(self.request("POST",f"/api/discoveries/{discovery['id']}/approve-processing",{})[0],200)
+        upload_status,upload=upload_fixture()
+        self.assertEqual(upload_status,201,upload)
+        self.assertEqual(upload["discovery_id"],discovery["id"])
         self.assertEqual(upload["metadata"]["video_codec"],"h264")
         asset_id=upload["id"]
         source=app.UPLOAD_DIR/asset_id
@@ -837,6 +855,18 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(video_resp.status,200)
         self.assertIn(b"ftyp",video_bytes[:16])
         self.assertEqual(app.active_asset_permission(asset_id)["id"],upload["permission_id"])
+        self.assertEqual(self.request("GET","/api/uploads")[1][0]["discovery_title"],item["title"])
+        with app.connect() as db:
+            db.execute("UPDATE source_permissions SET status='rejected' WHERE id=?",(grant["id"],))
+        self.assertEqual(self.request("GET","/api/uploads")[1][0]["rights_status"],"blocked_source_rights")
+        self.assertEqual(self.request("POST",f"/api/clips/{clip['id']}/render",{})[0],403)
+        conn=HTTPConnection("127.0.0.1",self.port,timeout=5)
+        try:
+            conn.request("GET",f"/media/{clip['id']}.vtt")
+            revoked=conn.getresponse()
+            self.assertEqual(revoked.status,403)
+        finally:
+            conn.close()
 
     def test_audio_activity_parser_suggests_candidates_for_human_review(self):
         samples="\n".join([f"frame:{i} pts:{i*1102500} pts_time:{i*25:.1f}\nlavfi.astats.Overall.RMS_level={level}" for i,level in enumerate((-40,-20,-40,-10,-50,-30))])

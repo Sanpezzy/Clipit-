@@ -451,6 +451,9 @@ def campaign_with_status(campaign, db):
 
 def active_asset_permission(asset_id):
     with connect() as db:
+        asset=db.execute("SELECT discovery_id FROM media_assets WHERE asset_id=?",(asset_id,)).fetchone()
+        if asset and asset["discovery_id"] and not discovery_ready_for_studio(db,asset["discovery_id"]):
+            return None
         rows=db.execute("SELECT * FROM permissions WHERE asset_id=? AND status='approved' ORDER BY created_at DESC",(asset_id,)).fetchall()
     return next((rowdict(row) for row in rows if permission_is_active(row)),None)
 
@@ -498,6 +501,7 @@ def init_db():
                 ("external_id","TEXT NOT NULL DEFAULT ''"),("campaign_url","TEXT NOT NULL DEFAULT ''"),("rules_url","TEXT NOT NULL DEFAULT ''"),("rules_json","TEXT NOT NULL DEFAULT '{}'"),("rate_cents","INTEGER"),("rate_basis","TEXT NOT NULL DEFAULT ''"),("max_budget_cents","INTEGER"),("minimum_payout_cents","INTEGER"),("required_views","INTEGER"),("submission_conditions","TEXT NOT NULL DEFAULT ''"),("deadline_at","TEXT NOT NULL DEFAULT ''"),
             ),
             "clips":(("campaign_id","TEXT"),),
+            "media_assets":(("discovery_id","TEXT"),),
             "submissions":(("views_count","INTEGER"),("views_evidence_url","TEXT NOT NULL DEFAULT ''"),("estimated_payout_cents","INTEGER"),),
         }
         for table,columns in migrations.items():
@@ -869,6 +873,10 @@ def discovery_rights_snapshot(db,source_id):
     if not source_permission_valid(permission): return permission,"invalid",False,False
     return permission,"approved",True,permission["permission_type"]=="campaign"
 
+def discovery_ready_for_studio(db,discovery_id):
+    item=db.execute("SELECT source_id,processing_status FROM discoveries WHERE id=?",(discovery_id,)).fetchone()
+    return bool(item and item["processing_status"]=="approved_for_processing" and discovery_rights_snapshot(db,item["source_id"])[2])
+
 def decorate_discovery(row,db):
     item=dict(row)
     try: item["score"]=json.loads(item.pop("score_json") or "{}")
@@ -1167,11 +1175,12 @@ class Handler(BaseHTTPRequestHandler):
                     if item.is_file() and item.suffix.lower() in VIDEO_EXTS and not item.name.endswith("-vertical.mp4"):
                         with connect() as db:
                             permission=rowdict(db.execute("SELECT id,status,expires_at FROM permissions WHERE asset_id=? ORDER BY created_at DESC LIMIT 1",(item.name,)).fetchone())
-                            asset=rowdict(db.execute("SELECT metadata FROM media_assets WHERE asset_id=?",(item.name,)).fetchone())
+                            asset=rowdict(db.execute("SELECT a.metadata,a.discovery_id,d.title AS discovery_title FROM media_assets a LEFT JOIN discoveries d ON d.id=a.discovery_id WHERE a.asset_id=?",(item.name,)).fetchone())
                             transcript=db.execute("SELECT language FROM media_transcripts WHERE asset_id=?",(item.name,)).fetchone()
+                            discovery_blocked=bool(asset and asset["discovery_id"] and not discovery_ready_for_studio(db,asset["discovery_id"]))
                         rights_status=permission["status"] if permission else "unverified"
                         if permission and rights_status=="approved" and not permission_is_active(permission): rights_status="expired"
-                        files.append({"id":item.name,"filename":item.name,"bytes":item.stat().st_size,"metadata":json.loads(asset["metadata"]) if asset else None,"transcribed":bool(transcript),"transcript_language":transcript["language"] if transcript else None,"permission_id":permission["id"] if permission else None,"rights_status":rights_status,"permission_expires_at":permission["expires_at"] if permission else ""})
+                        files.append({"id":item.name,"filename":item.name,"bytes":item.stat().st_size,"metadata":json.loads(asset["metadata"]) if asset else None,"discovery_id":asset["discovery_id"] if asset else None,"discovery_title":asset["discovery_title"] if asset else None,"transcribed":bool(transcript),"transcript_language":transcript["language"] if transcript else None,"permission_id":permission["id"] if permission else None,"rights_status":"blocked_source_rights" if discovery_blocked else rights_status,"permission_expires_at":permission["expires_at"] if permission else ""})
             self.send_json(sorted(files,key=lambda x:x["filename"])); return
         if path == "/api/moments":
             asset_id=parse_qs(urlparse(self.path).query).get("source_id",[""])[0]
@@ -1653,6 +1662,10 @@ class Handler(BaseHTTPRequestHandler):
                 evidence=form.getfirst("evidence_url","")[:1000]
                 if evidence and not https_evidence(evidence): raise ValueError("Evidence URL must be a valid https URL without credentials")
                 expires_at=validate_expiry(form.getfirst("expires_at",""))
+                discovery_id=form.getfirst("discovery_id","") or None
+                if discovery_id:
+                    with connect() as db:
+                        if not discovery_ready_for_studio(db,discovery_id): raise PermissionError("The discovered video needs current source rights and processing approval")
                 item=form["video"] if "video" in form else None
                 if isinstance(item,list): raise ValueError("Upload exactly one video at a time")
                 if item is None or not item.filename: raise ValueError("Select a video file")
@@ -1670,16 +1683,14 @@ class Handler(BaseHTTPRequestHandler):
                 valid,msg=check_video(target)
                 if not valid: target.unlink(missing_ok=True); raise ValueError(msg)
                 metadata=probe_media(target)
-                permission=None
                 try:
-                    permission=add_record("permissions",{"source_id":None,"asset_id":safe,"rights_basis":basis,"scope":scope,"evidence_url":evidence,"expires_at":expires_at,"status":"pending","decided_at":""})
                     with connect() as db:
-                        db.execute("INSERT INTO media_assets(asset_id,metadata,validation_status,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET metadata=excluded.metadata,validation_status=excluded.validation_status,updated_at=excluded.updated_at",(safe,json.dumps(metadata,separators=(",",":")),"validated",now(),now()))
+                        if discovery_id and not discovery_ready_for_studio(db,discovery_id): raise PermissionError("The discovered video needs current source rights and processing approval")
+                        permission=add_record("permissions",{"source_id":None,"asset_id":safe,"rights_basis":basis,"scope":scope,"evidence_url":evidence,"expires_at":expires_at,"status":"pending","decided_at":""},db=db)
+                        db.execute("INSERT INTO media_assets(asset_id,metadata,validation_status,created_at,updated_at,discovery_id) VALUES(?,?,?,?,?,?)",(safe,json.dumps(metadata,separators=(",",":")),"validated",now(),now(),discovery_id))
                 except Exception:
-                    if permission:
-                        with connect() as db: db.execute("DELETE FROM permissions WHERE id=?",(permission["id"],))
                     target.unlink(missing_ok=True); raise
-                self.send_json({"id":safe,"filename":Path(item.filename).name,"bytes":total,"validation":msg,"metadata":metadata,"permission_id":permission["id"],"rights_status":"pending"},201); return
+                self.send_json({"id":safe,"filename":Path(item.filename).name,"bytes":total,"validation":msg,"metadata":metadata,"discovery_id":discovery_id,"permission_id":permission["id"],"rights_status":"pending"},201); return
             if path.startswith("/api/clips/") and path.endswith("/render"):
                 clip_id=path.split("/")[3]
                 with connect() as db: clip=rowdict(db.execute("SELECT source_path,campaign_id FROM clips WHERE id=?",(clip_id,)).fetchone())
