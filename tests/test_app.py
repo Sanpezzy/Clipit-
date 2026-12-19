@@ -148,13 +148,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(rescheduled["status"], "not_connected")
         self.assertEqual(self.request("GET", "/api/submissions")[1], [])
 
-    def test_rss_parser_keeps_metadata_and_ignores_enclosures(self):
+    def test_rss_parser_keeps_video_enclosure_separate_from_watch_page(self):
         feed=b'''<?xml version="1.0"?><rss version="2.0"><channel><item><guid>video-1</guid><title>GTA RP highlight</title><link>https://video.example/watch/1</link><description>Funny moment</description><enclosure url="https://video.example/media.mp4" type="video/mp4"/></item></channel></rss>'''
         items=app.parse_feed(feed)
         self.assertEqual(len(items),1)
         self.assertEqual(items[0]["title"],"GTA RP highlight")
         self.assertEqual(items[0]["url"],"https://video.example/watch/1")
-        self.assertNotIn("media.mp4",json.dumps(items))
+        self.assertEqual(items[0]["media_url"],"https://video.example/media.mp4")
 
     def test_discovery_cycle_deduplicates_and_never_authorizes_items(self):
         _,source=self.request("POST","/api/sources",{"name":"Test feed","kind":"rss","url":"https://feeds.example/gta.xml"})
@@ -867,6 +867,49 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(revoked.status,403)
         finally:
             conn.close()
+
+        # A configured feed with a standing grant runs without a per-video upload or approval.
+        stop_worker.set()
+        worker.join(timeout=2)
+        with app.connect() as db:
+            db.execute("UPDATE source_permissions SET status='approved' WHERE id=?",(grant["id"],))
+        channel_id="UC"+"a"*22
+        video_id="ABC123_def-"
+        with app.connect() as db:
+            db.execute("UPDATE sources SET url=? WHERE id=?",(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}",feed["id"]))
+        original_url=f"https://media.example/originals/{video_id}.mp4"
+        automatic_item={**item,"external_id":f"yt:video:{video_id}","url":f"https://www.youtube.com/watch?v={video_id}","youtube_channel_id":channel_id}
+        storage_config={
+            "CLIPIT_AUTH_TOKEN":"fixture-auth-token-in-isolated-tests",
+            "CLIPIT_MEDIA_IMPORT_HOSTS":"media.example",
+            "CLIPIT_AUTO_IMPORT_SOURCE_IDS":feed["id"],
+            "CLIPIT_YOUTUBE_ORIGINALS_BASE_URL":"https://media.example/originals/",
+        }
+        def download_fixture(location,stream,limit):
+            self.assertEqual(location.geturl(),original_url)
+            return stream.write(source.read_bytes())
+        with patch.dict("os.environ",storage_config), patch.object(app.SOURCE_ADAPTERS["rss"],"discover",return_value=[automatic_item]), patch.object(app,"fetch_video",side_effect=app.MediaNotReady("Waiting for original")):
+            app.run_discovery_cycle(feed["id"])
+            waiting=app.process_next_video_task()
+            self.assertEqual(waiting["status"],"awaiting_original")
+            app.run_discovery_cycle(feed["id"])
+            self.assertIsNone(app.process_next_video_task())
+            with app.connect() as db:
+                db.execute("UPDATE tasks SET updated_at=? WHERE id=?",((datetime.now(timezone.utc)-timedelta(minutes=31)).isoformat(),waiting["id"]))
+        with patch.dict("os.environ",storage_config), patch.object(app.SOURCE_ADAPTERS["rss"],"discover",return_value=[automatic_item]), patch.object(app,"fetch_video",side_effect=download_fixture) as fetch:
+            app.run_discovery_cycle(feed["id"])
+            app.run_discovery_cycle(feed["id"])
+            task=app.process_next_video_task()
+            self.assertEqual((task["kind"],task["status"]),("produce_feed_clip","completed"),task)
+            self.assertIsNone(app.process_next_video_task())
+            fetch.assert_called_once()
+            clip_id=task["result"]["clip_id"]
+            with app.connect() as db:
+                draft=db.execute("SELECT status,quality,output_path FROM clips WHERE id=?",(clip_id,)).fetchone()
+                captions=db.execute("SELECT transcript FROM media_transcripts WHERE asset_id=?",(task["result"]["asset_id"],)).fetchone()
+            self.assertEqual((draft["status"],draft["quality"]),("needs_review","passed"))
+            self.assertTrue(Path(draft["output_path"]).is_file())
+            self.assertIn("my fellow americans",captions["transcript"].lower())
 
     def test_audio_activity_parser_suggests_candidates_for_human_review(self):
         samples="\n".join([f"frame:{i} pts:{i*1102500} pts_time:{i*25:.1f}\nlavfi.astats.Overall.RMS_level={level}" for i,level in enumerate((-40,-20,-40,-10,-50,-30))])
