@@ -267,7 +267,13 @@ async function refresh() {
     $('#test-preview-banner').hidden=health.mode!=='private_preview';
     if (health.mode==='private_preview') markPreviewControls();
     const caps=health.capabilities||{};
+    const mediaImport = $('#media-import-field');
+    mediaImport.hidden = !caps.video_import?.operational;
+    $('input', mediaImport).disabled = mediaImport.hidden;
     $('#autopilot-state').textContent = caps.background_processing?.detail || 'Worker status is unavailable.';
+    $('#feed-automation-state').textContent = caps.automatic_feed_clipping?.configured
+      ? 'Automatic captioned drafts are configured for enabled feeds with direct video files.'
+      : 'Automatic feed clipping is awaiting source and storage setup.';
     $('#health-pill').innerHTML=health.ok?'<i></i> System online':'<i style="background:#d8755b"></i> Storage unavailable';
     $('#health-app').textContent=`● ${caps.application?.state||'unknown'}`; $('#health-app').className=caps.application?.state==='operational'?'state-good':'state-warn';
     $('#health-storage').textContent=`${caps.persistent_storage?.state==='operational'?'●':'○'} ${caps.persistent_storage?.state||'unknown'}`; $('#health-storage').className=caps.persistent_storage?.state==='operational'?'state-good':'state-warn';
@@ -432,13 +438,18 @@ $('#upload-form').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
   const file = $('#video-file', form).files[0];
-  if (!file) return;
+  const mediaUrl = val(form, 'media_url')?.trim();
+  if (Boolean(file) === Boolean(mediaUrl)) {
+    toast('Choose a local video or enter one approved video link.', true);
+    return;
+  }
   const button = $('button', form);
   button.disabled = true;
-  button.textContent = 'Uploading…';
+  button.textContent = mediaUrl ? 'Fetching video…' : 'Uploading…';
   try {
     const data = new FormData();
-    data.append('video', file);
+    if (mediaUrl) data.append('media_url', mediaUrl);
+    else data.append('video', file);
     const discoveryId = val(form, 'discovery_id');
     if (discoveryId) data.append('discovery_id', discoveryId);
     data.append('rights_confirmed', $('[name="rights_confirmed"]', form).checked ? 'yes' : 'no');
