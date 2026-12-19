@@ -448,7 +448,55 @@ $('#upload-form').addEventListener('submit', async event => {
 });
 $('#campaign-asset-permission-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/permissions',fd=>({source_id:fd.get('source_id'),asset_id:fd.get('asset_id'),rights_basis:'creator_authorization',scope:fd.get('scope'),evidence_url:fd.get('evidence_url')}));});
 $('#clip-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/clips',fd=>({source_id:fd.get('source_id'),campaign_id:fd.get('campaign_id')||null,source_name:state.uploads.find(u=>u.id===fd.get('source_id'))?.filename||'Manual upload',title:fd.get('title'),moment_seconds:Number(fd.get('moment_seconds')),after_seconds:Number(fd.get('after_seconds')),caption:fd.get('caption')}));});
-$('#suggest-moments').addEventListener('click',async()=>{const source_id=$('#clip-source').value;const campaign_id=$('#clip-campaign').value||null;if(!source_id){toast('Upload and select a source video first.',true);return;}const button=$('#suggest-moments');button.disabled=true;button.textContent='Queueing analysis…';try{const task=await api('/api/discover/moments',json({source_id,campaign_id}));$('#moment-suggestions').innerHTML='<div class="validation-note">Audio and visual scene analysis is running in the persistent video queue. Candidates require human review.</div>';toast('Moment analysis queued.');watchVideoTask(task.task_id,async()=>{const moments=await api(`/api/moments?source_id=${encodeURIComponent(source_id)}`);const items=moments.map(m=>`<div class="record-row"><div class="record-main"><h3>${Number(m.seconds).toFixed(1)} seconds · score ${Number(m.score).toFixed(2)}</h3><p>${esc(m.signals.join(' + '))} · FFmpeg detection suggests review only; it does not predict virality.</p></div><button class="button secondary" data-use-moment="${Number(m.seconds)}">Use moment</button></div>`).join('');$('#moment-suggestions').innerHTML=items||'<div class="validation-note">No candidate windows found. Mark a moment manually.</div>';$$('[data-use-moment]').forEach(el=>el.addEventListener('click',()=>{$('#clip-form [name="moment_seconds"]').value=el.dataset.useMoment;$('#clip-form [name="title"]').value=`Detected moment at ${Number(el.dataset.useMoment).toFixed(1)}s`;}));toast(`FFmpeg found ${moments.length} candidate(s). Review the source before clipping.`);});}catch(err){toast(err.message,true);}finally{button.disabled=false;button.textContent='Analyze audio and scene changes';}});
+async function showClipCandidates(sourceId, campaignId) {
+  const moments = await api(`/api/moments?source_id=${encodeURIComponent(sourceId)}`);
+  if ($('#clip-source').value !== sourceId || ($('#clip-campaign').value || null) !== campaignId) return;
+  const list = $('#moment-suggestions');
+  list.innerHTML = moments.map(moment => {
+    const rating = moment.clip_rating;
+    const timing = rating ? ` · ${rating.start_seconds.toFixed(1)}s–${rating.end_seconds.toFixed(1)}s` : '';
+    const label = rating ? `Clip rating ${rating.score.toFixed(1)}/10` : 'Clip rating unavailable';
+    const detail = rating ? rating.reasons.join(' · ') : 'Needs a transcript with enough speech in this window.';
+    return `<div class="record-row"><div class="record-main">
+      <h3>${label} · Highlight at ${moment.seconds.toFixed(1)}s${timing}</h3>
+      <p>${esc(detail)}<br>Detected by ${esc(moment.signals.join(' and '))}.</p></div>
+      <button class="button secondary" data-use-moment="${moment.seconds}">Use moment</button></div>`;
+  }).join('') || '<div class="validation-note">No candidate windows found. Mark a moment manually.</div>';
+  list.querySelectorAll('[data-use-moment]').forEach(button => button.addEventListener('click', () => {
+    const seconds = Number(button.dataset.useMoment);
+    const form = $('#clip-form');
+    form.elements.moment_seconds.value = seconds;
+    form.elements.title.value = `Detected moment at ${seconds.toFixed(1)}s`;
+    if (moments.find(moment => moment.seconds === seconds)?.clip_rating) {
+      form.elements.after_seconds.value = form.elements.after_seconds.defaultValue;
+    }
+  }));
+}
+for (const selector of ['#clip-source', '#clip-campaign']) {
+  $(selector).addEventListener('change', () => $('#moment-suggestions').replaceChildren());
+}
+$('#refresh-moment-ratings').addEventListener('click', async () => {
+  const sourceId = $('#clip-source').value;
+  if (!sourceId) { toast('Select an approved source video first.', true); return; }
+  try { await showClipCandidates(sourceId, $('#clip-campaign').value || null); }
+  catch (error) { toast(error.message, true); }
+});
+$('#suggest-moments').addEventListener('click', async () => {
+  const sourceId = $('#clip-source').value;
+  const campaignId = $('#clip-campaign').value || null;
+  if (!sourceId) { toast('Select an approved source video first.', true); return; }
+  const button = $('#suggest-moments');
+  button.disabled = true;
+  try {
+    const task = await api('/api/discover/moments', json({source_id:sourceId, campaign_id:campaignId}));
+    $('#moment-suggestions').textContent = 'Analyzing the selected video…';
+    watchVideoTask(task.task_id, async () => {
+      try { await showClipCandidates(sourceId, campaignId); }
+      catch (error) { toast(error.message, true); }
+    });
+  } catch (error) { toast(error.message, true); }
+  finally { button.disabled = false; }
+});
 $('#submission-status').addEventListener('change',e=>{const needs=e.target.value!=='prepared';$('.evidence-field').classList.toggle('hidden',!needs);$('.confirm-field').classList.toggle('hidden',!needs);$$('.campaign-outcome-field').forEach(el=>el.classList.toggle('hidden',!needs));$('.evidence-field input').required=needs;$('.confirm-field input').required=needs;});
 $('#check-youtube').addEventListener('click', async event => {
   const button = event.currentTarget;

@@ -697,6 +697,41 @@ def detect_moments(source: Path):
     clusters.sort(key=lambda row:(row["score"],row["seconds"]),reverse=True)
     return [{**row,"score":round(min(1.0,row["score"]),3)} for row in clusters[:20]]
 
+CLIP_BEFORE_SECONDS = 20
+CLIP_DEFAULT_AFTER_SECONDS = 12
+
+def rate_clip_window(moment, duration, segments):
+    """Rank the default cut with explainable speech and highlight signals."""
+    start = max(0, moment["seconds"] - CLIP_BEFORE_SECONDS)
+    end = min(duration, moment["seconds"] + CLIP_DEFAULT_AFTER_SECONDS)
+    words = [segment for segment in segments if segment["end"] > start and segment["start"] < end]
+    if len(" ".join(word["text"] for word in words).split()) < 5:
+        return None
+
+    opening = " ".join(word["text"] for word in words if word["start"] < start + 6)
+    quick_start = words[0]["start"] <= start + 2
+    mid_sentence = words[0]["start"] < start or bool(re.match(r"^(and|but|so|because)\b", opening, re.I))
+    opening_emphasis = "?" in opening or "!" in opening
+    gaps = sum(max(0, right["start"] - left["end"] - 0.8) for left, right in zip(words, words[1:]))
+    clean_end = words[-1]["end"] <= end and words[-1]["text"].rstrip("\"'”’").endswith((".", "!", "?"))
+    end_gap = max(0, end - words[-1]["end"])
+    audiovisual = min(1.0, max(0.0, moment["score"]))
+    hook = (2 if quick_start and not mid_sentence else 0.5 if quick_start else 0) + int(opening_emphasis)
+    pacing = 2.5 * max(0, 1 - (gaps + max(0, end_gap - 1)) / max(1, end - start))
+    ending = 3 if clean_end else 0.5 if words[-1]["end"] <= end else 0
+    return {
+        "score": round(hook + pacing + ending + 1.5 * audiovisual, 1),
+        "start_seconds": start,
+        "end_seconds": end,
+        "reasons": [
+            "Speech starts quickly" if quick_start else "Opening has a pause",
+            "Opening question or exclamation" if opening_emphasis else "Opening has no question or exclamation",
+            "Possible mid-thought opening" if mid_sentence else "Opening does not appear cut mid-thought",
+            "Ending lands at a sentence boundary" if clean_end else "Ending may need trimming",
+            "Speech has noticeable gaps" if gaps + end_gap >= 4 else "Few long speech gaps",
+        ],
+    }
+
 def speech_model_available():
     try:
         import importlib.util
@@ -1177,7 +1212,17 @@ class Handler(BaseHTTPRequestHandler):
             asset_id=parse_qs(urlparse(self.path).query).get("source_id",[""])[0]
             with connect() as db:
                 rows=db.execute("SELECT seconds,score,signals,method,created_at FROM media_moments WHERE asset_id=? ORDER BY score DESC,seconds",(asset_id,)).fetchall()
-            self.send_json([{"seconds":row["seconds"],"score":row["score"],"signals":json.loads(row["signals"]),"method":row["method"],"created_at":row["created_at"]} for row in rows]); return
+                transcript = db.execute("SELECT segments FROM media_transcripts WHERE asset_id=?", (asset_id,)).fetchone()
+                asset = db.execute("SELECT metadata FROM media_assets WHERE asset_id=?", (asset_id,)).fetchone()
+                permissions = db.execute("SELECT status,expires_at FROM permissions WHERE asset_id=? AND status='approved'", (asset_id,)).fetchall()
+            moments = [{**dict(row), "signals": json.loads(row["signals"])} for row in rows]
+            if transcript and asset and any(permission_is_active(row) for row in permissions):
+                duration = json.loads(asset["metadata"])["duration_seconds"]
+                segments = json.loads(transcript["segments"])
+                for moment in moments:
+                    moment["clip_rating"] = rate_clip_window(moment, duration, segments)
+                moments.sort(key=lambda moment: (moment["clip_rating"] or {}).get("score", -1), reverse=True)
+            self.send_json(moments); return
         if path == "/api/permissions":
             with connect() as db: rows=[dict(r) for r in db.execute("SELECT p.*,s.name AS source_name FROM permissions p LEFT JOIN sources s ON s.id=p.source_id ORDER BY p.created_at DESC LIMIT 500").fetchall()]
             for permission in rows:
@@ -1479,7 +1524,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not valid: raise ValueError(validation)
                 metadata=probe_media(source)
                 if moment>=metadata["duration_seconds"]: raise ValueError("Moment must be inside the source video's duration")
-                start=max(0,moment-20); end=min(moment+float(d.get("after_seconds",12)),metadata["duration_seconds"])
+                start=max(0,moment-CLIP_BEFORE_SECONDS); end=min(moment+float(d.get("after_seconds",CLIP_DEFAULT_AFTER_SECONDS)),metadata["duration_seconds"])
                 if not 1 <= end-start <= 120: raise ValueError("Clip duration must be between 1 and 120 seconds")
                 record=add_record("clips", {"title":title,"source_name":str(d.get("source_name", "Manual upload"))[:160],"source_path":str(source),"output_path":"","start_seconds":start,"end_seconds":end,"moment_seconds":moment,"caption":str(d.get("caption", ""))[:2000],"campaign_id":campaign_id,"status":"needs_review","quality":"pending","error":""})
                 self.send_json(record,201); return

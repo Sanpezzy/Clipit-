@@ -843,6 +843,35 @@ class ApiTests(unittest.TestCase):
         moments=app.parse_audio_activity(samples)
         self.assertEqual([m["seconds"] for m in moments],[25.0,75.0])
 
+    def test_clip_ratings_reorder_moments_and_require_active_rights(self):
+        asset_id = "rating-test.mp4"
+        self.approve_asset(asset_id)
+        words = [
+            {"start": second, "end": second + 0.8, "text": "Ready?" if second == 0 else "story." if second == 30 else "word"}
+            for second in range(31)
+        ]
+        with app.connect() as db:
+            db.execute("INSERT INTO media_assets VALUES (?,?,?,?,?)",
+                       (asset_id, json.dumps(self.TEST_METADATA), "validated", app.now(), app.now()))
+            for second, signal_score in [(20, 0.65), (100, 1.0)]:
+                db.execute("INSERT INTO media_moments VALUES (?,?,?,?,?,?,?)",
+                           (str(second), asset_id, second, signal_score, '["audio"]', "test", app.now()))
+        path = f"/api/moments?source_id={asset_id}"
+        self.assertEqual([row["seconds"] for row in self.request("GET", path)[1]], [100, 20])
+        with app.connect() as db:
+            db.execute("INSERT INTO media_transcripts VALUES (?,?,?,?,?,?,?)",
+                       (asset_id, "en", "fixture", "", json.dumps(words), app.now(), app.now()))
+        status, moments = self.request("GET", path)
+        self.assertEqual(status, 200)
+        self.assertEqual([row["seconds"] for row in moments], [20, 100])
+        rating = moments[0]["clip_rating"]
+        self.assertGreaterEqual(rating["score"], 8)
+        self.assertEqual((rating["start_seconds"], rating["end_seconds"]), (0, 32))
+        self.assertIsNone(moments[1]["clip_rating"])
+        with app.connect() as db:
+            db.execute("UPDATE permissions SET status='revoked' WHERE asset_id=?", (asset_id,))
+        self.assertNotIn("clip_rating", self.request("GET", path)[1][0])
+
     def test_moment_suggestions_report_missing_ffmpeg(self):
         app.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
         source=app.UPLOAD_DIR/"no-analysis.mp4"

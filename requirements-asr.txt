@@ -1,2 +1,4 @@
 # Optional free, local CPU speech recognition for automatic caption drafts.
 faster-whisper==1.1.1
+av==18.1.1
+requests==2.34.2
