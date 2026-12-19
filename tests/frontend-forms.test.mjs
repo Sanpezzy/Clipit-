@@ -116,10 +116,12 @@ test('successful upload resets its form and refreshes the dashboard after dispat
   const dashboard = await startDashboard('/api/upload');
   const form = dashboard.element('#upload-form');
   form.fields.set('rights_basis', 'owned');
+  form.fields.set('discovery_id', 'approved-discovery');
   dashboard.element('#video-file').files = [new File(['test'], 'fixture.mp4')];
   const complete = dashboard.submit('#upload-form');
   assert.equal(dashboard.submitted.body.get('video').name, 'fixture.mp4');
   assert.equal(dashboard.submitted.body.get('rights_basis'), 'owned');
+  assert.equal(dashboard.submitted.body.get('discovery_id'), 'approved-discovery');
   dashboard.respond(Response.json({
     filename: 'fixture.mp4', bytes: 4, validation: 'valid',
     metadata: { width: 1080, height: 1920, duration_seconds: 30, video_codec: 'h264' },
