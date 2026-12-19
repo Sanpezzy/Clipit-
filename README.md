@@ -83,10 +83,11 @@ To verify a Twitch account, register your app's *exact* HTTPS redirect URL:
 `https://<your-deployed-host>/api/connections/twitch/callback` in the official
 Twitch developer console and add CLIPIT_TWITCH_CLIENT_ID,
 CLIPIT_TWITCH_CLIENT_SECRET and CLIPIT_TWITCH_REDIRECT_URI to the host secret
-settings. In Operations, enter the expected Twitch username, select Connect
-Twitch and authorize. A wrong account is rejected. This preview requests no
-additional Twitch scopes and verifies only the OAuth identity; it does not
-discover or publish clips. Tokens stay in process memory and are not persisted;
+settings. In Connections, enter the expected Twitch username, select Connect
+Twitch and authorize. A wrong account is rejected. Discover can check recent
+public broadcast archives for that account through Twitch's API. The preview
+shows metadata and source links; clipping requires separate rights review.
+This preview requests no additional Twitch scopes. Tokens stay in process memory;
 reconnect after a restart or token expiration. The user can disconnect on
 the dashboard or in Twitch settings. The permanent deployment still requires
 durable storage, secure credential lifecycle, operational hardening and review.

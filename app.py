@@ -1057,7 +1057,7 @@ class Handler(BaseHTTPRequestHandler):
             proof = next((v for part in self.headers.get("Cookie","").split(";") for k,sep,v in [part.strip().partition("=")] if sep and k=="clipit_twitch_flow"),"")
             if len(self.auth_token()) >= 32:
                 twitch_connection.complete(query.get("state",[""])[0],proof,query.get("code",[""])[0])
-            self.send_response(303); self.send_header("Location","/#operations")
+            self.send_response(303); self.send_header("Location","/#connections")
             self.send_header("Set-Cookie", "clipit_twitch_flow=; Path="+CALLBACK+"; HttpOnly; SameSite=Lax; Secure; Max-Age=0")
             self.send_header("Referrer-Policy","no-referrer"); self.send_header("Cache-Control","no-store"); self.end_headers(); return
         if path == "/api/connections/twitch":
@@ -1066,6 +1066,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/auth/status":
             self.send_json({"required":bool(self.auth_token()),"authenticated":self.authenticated()}); return
         if path.startswith("/api/") and path not in {"/api/health", "/api/health/startup"} and not self.require_auth(): return
+        if path == "/api/connections/twitch/videos":
+            self.send_json(twitch_connection.videos(len(self.auth_token()) >= 32)); return
         if path == "/api/health/startup":
             try:
                 with connect() as db:

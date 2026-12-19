@@ -27,6 +27,12 @@ class PrivatePreviewTests(unittest.TestCase):
                 self.assertEqual(req("GET","/api/health/startup")[0],200)
                 self.assertEqual(req("GET","/api/summary")[0],401)
                 self.assertEqual(req("GET","/api/connections/twitch")[0],401)
+                self.assertEqual(req("GET","/api/connections/twitch/videos")[0],401)
+                with patch.object(app.twitch_connection, "videos", return_value={"status":"connected","videos":[]}) as videos:
+                    status, payload = req("GET","/api/connections/twitch/videos",True)
+                    self.assertEqual(status,200)
+                    self.assertEqual(json.loads(payload)["videos"],[])
+                    videos.assert_called_once_with(True)
                 self.assertEqual(req("GET","/api/summary",True)[0],200)
                 self.assertEqual(req("POST","/api/sources",True,{"name":"Never saved"})[0],403)
                 self.assertEqual(req("POST","/api/upload",True,{})[0],403)
