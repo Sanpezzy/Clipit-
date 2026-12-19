@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, urlparse
 
 from youtube_connection import YouTubeConnection
 from twitch_connection import TwitchConnection, CALLBACK
-from media_import import allowed_media_hosts, copy_video, fetch_video, media_location
+from media_import import MediaNotReady, allowed_media_hosts, copy_video, fetch_video, media_location, youtube_original_url
 
 twitch_connection = TwitchConnection()
 
@@ -126,9 +126,13 @@ def parse_feed(data):
                 elif (child.text or "").strip(): fields.setdefault("url",child.text.strip())
             elif key=="enclosure" and child.get("type","").lower().startswith("video/"):
                 fields.setdefault("media_url",child.get("url",""))
+            elif child.tag=="{http://www.youtube.com/xml/schemas/2015}channelId":
+                fields.setdefault("youtube_channel_id",(child.text or "").strip())
             elif key in {"guid","id","title","description","summary","published","pubdate","date","encoded"}:
                 fields.setdefault(key,("".join(child.itertext())).strip())
         url=fields.get("url","")
+        if fields.get("youtube_channel_id") and url.startswith("http://www.youtube.com/watch?"):
+            url="https"+url[4:]
         if not valid_web_url(url,{"https"}): continue
         external_id=fields.get("guid") or fields.get("id") or url
         title=fields.get("title","")[:500]
@@ -136,6 +140,7 @@ def parse_feed(data):
         summary=re.sub(r"<[^>]*>"," ",fields.get("description") or fields.get("summary") or fields.get("encoded") or "")
         row={"external_id":external_id[:1000],"title":title,"url":url[:2000],"summary":" ".join(summary.split())[:4000],"published_at":fields.get("published") or fields.get("pubdate") or fields.get("date") or ""}
         if fields.get("media_url"): row["media_url"]=fields["media_url"]
+        if fields.get("youtube_channel_id"): row["youtube_channel_id"]=fields["youtube_channel_id"]
         rows.append(row)
     return rows[:100]
 
@@ -815,6 +820,8 @@ def process_next_video_task():
                     db.execute("INSERT INTO media_transcripts(asset_id,language,model,transcript,segments,created_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET language=excluded.language,model=excluded.model,transcript=excluded.transcript,segments=excluded.segments,updated_at=excluded.updated_at",(asset_id,transcript["language"],transcript["model"],transcript["text"],json.dumps(transcript["segments"],separators=(",",":")),now(),now()))
                 result={"asset_id":asset_id,"language":transcript["language"],"segment_count":len(transcript["segments"]),"transcript":transcript["text"][:1000],"model":transcript["model"]}
         else: raise ValueError("Unsupported video task")
+    except MediaNotReady as exc:
+        status="awaiting_original"; error=str(exc); result={}
     except (ValueError,KeyError,sqlite3.Error,OSError,subprocess.SubprocessError) as exc:
         status="blocked" if isinstance(exc,PermissionError) else "failed"
         error=str(exc)[:500]; result={}
@@ -854,22 +861,27 @@ def auto_import_sources():
     return {value.strip() for value in os.environ.get("CLIPIT_AUTO_IMPORT_SOURCE_IDS","").split(",") if value.strip()}
 
 
-def queue_feed_clip(db,source_id,item):
-    if source_id not in auto_import_sources() or not item.get("media_url") or not speech_model_available():
+def queue_feed_clip(db,source,item):
+    source_id=source["id"]
+    if source_id not in auto_import_sources() or not speech_model_available():
         return
     grant,_,allowed,_=discovery_rights_snapshot(db,source_id)
     if not allowed or not https_evidence(grant["evidence_url"]):
         return
     try:
-        location=media_location(item["media_url"])
+        media_url=item.get("media_url") or youtube_original_url(source["url"],item)
+        location=media_location(media_url)
     except ValueError:
         return
-    if location.query or len(item["media_url"])>2000 or Path(location.path).suffix.lower() not in VIDEO_EXTS:
+    if location.query or len(media_url)>2000 or Path(location.path).suffix.lower() not in VIDEO_EXTS:
         return
     discovery_id=db.execute("SELECT id FROM discoveries WHERE source_id=? AND external_id=?",(source_id,item["external_id"])).fetchone()["id"]
     stamp=now()
-    payload=json.dumps({"discovery_id":discovery_id,"media_url":item["media_url"]},separators=(",",":"))
-    queued=db.execute("INSERT OR IGNORE INTO tasks(id,kind,payload,result,status,error,updated_at,created_at) VALUES(?,'produce_feed_clip',?,'{}','queued','',?,?)",(f"feed-clip-{discovery_id}",payload,stamp,stamp)).rowcount
+    payload=json.dumps({"discovery_id":discovery_id,"media_url":media_url},separators=(",",":"))
+    task_id=f"feed-clip-{discovery_id}"
+    queued=db.execute("INSERT OR IGNORE INTO tasks(id,kind,payload,result,status,error,updated_at,created_at) VALUES(?,'produce_feed_clip',?,'{}','queued','',?,?)",(task_id,payload,stamp,stamp)).rowcount
+    if not queued:
+        queued=db.execute("UPDATE tasks SET status='queued',error='',payload=?,updated_at=? WHERE id=? AND status='awaiting_original' AND datetime(updated_at)<=datetime(?,'-30 minutes')",(payload,stamp,task_id,stamp)).rowcount
     db.execute("UPDATE discoveries SET processing_status='approved_for_processing' WHERE id=?",(discovery_id,))
     return queued
 
@@ -962,7 +974,7 @@ def run_discovery_cycle(source_id=None):
                     cur=db.execute("INSERT OR IGNORE INTO discoveries(id,source_id,external_id,title,url,summary,published_at,rights_status,discovered_at) VALUES(?,?,?,?,?,?,?,'review_required',?)",(str(uuid.uuid4()),source["id"],item["external_id"],item["title"],item["url"],item["summary"],item["published_at"],now()))
                     report["new_items"]+=cur.rowcount
                     if auto_queued<3:
-                        auto_queued+=queue_feed_clip(db,source["id"],item) or 0
+                        auto_queued+=queue_feed_clip(db,source,item) or 0
                 db.execute("UPDATE sources SET status='monitoring' WHERE id=?",(source["id"],))
         except Exception as exc:
             message=str(exc)[:300]

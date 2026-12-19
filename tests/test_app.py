@@ -873,16 +873,29 @@ class ApiTests(unittest.TestCase):
         worker.join(timeout=2)
         with app.connect() as db:
             db.execute("UPDATE source_permissions SET status='approved' WHERE id=?",(grant["id"],))
-        enclosure="https://media.example/fixture.mp4"
-        automatic_item={**item,"external_id":"automatic-enclosure","media_url":enclosure}
+        channel_id="UC"+"a"*22
+        video_id="ABC123_def-"
+        with app.connect() as db:
+            db.execute("UPDATE sources SET url=? WHERE id=?",(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}",feed["id"]))
+        original_url=f"https://media.example/originals/{video_id}.mp4"
+        automatic_item={**item,"external_id":f"yt:video:{video_id}","url":f"https://www.youtube.com/watch?v={video_id}","youtube_channel_id":channel_id}
         storage_config={
             "CLIPIT_AUTH_TOKEN":"fixture-auth-token-in-isolated-tests",
             "CLIPIT_MEDIA_IMPORT_HOSTS":"media.example",
             "CLIPIT_AUTO_IMPORT_SOURCE_IDS":feed["id"],
+            "CLIPIT_YOUTUBE_ORIGINALS_BASE_URL":"https://media.example/originals/",
         }
         def download_fixture(location,stream,limit):
-            self.assertEqual(location.geturl(),enclosure)
+            self.assertEqual(location.geturl(),original_url)
             return stream.write(source.read_bytes())
+        with patch.dict("os.environ",storage_config), patch.object(app.SOURCE_ADAPTERS["rss"],"discover",return_value=[automatic_item]), patch.object(app,"fetch_video",side_effect=app.MediaNotReady("Waiting for original")):
+            app.run_discovery_cycle(feed["id"])
+            waiting=app.process_next_video_task()
+            self.assertEqual(waiting["status"],"awaiting_original")
+            app.run_discovery_cycle(feed["id"])
+            self.assertIsNone(app.process_next_video_task())
+            with app.connect() as db:
+                db.execute("UPDATE tasks SET updated_at=? WHERE id=?",((datetime.now(timezone.utc)-timedelta(minutes=31)).isoformat(),waiting["id"]))
         with patch.dict("os.environ",storage_config), patch.object(app.SOURCE_ADAPTERS["rss"],"discover",return_value=[automatic_item]), patch.object(app,"fetch_video",side_effect=download_fixture) as fetch:
             app.run_discovery_cycle(feed["id"])
             app.run_discovery_cycle(feed["id"])

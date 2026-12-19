@@ -3,10 +3,15 @@
 import http.client
 import ipaddress
 import os
+import re
 import socket
 import ssl
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+
+
+class MediaNotReady(ValueError):
+    """The storage host has not received this original yet."""
 
 
 def allowed_media_hosts():
@@ -22,6 +27,37 @@ def media_location(url):
     ):
         raise ValueError("Use a direct HTTPS video URL on an approved storage host")
     return parts
+
+
+def youtube_original_url(feed_url, item):
+    """Match a channel-feed entry to its creator-supplied original by video ID."""
+    base = os.getenv("CLIPIT_YOUTUBE_ORIGINALS_BASE_URL", "").strip()
+    if not base:
+        return ""
+    feed = urlsplit(feed_url)
+    if feed.scheme != "https" or feed.netloc != "www.youtube.com" or feed.path not in {"/feeds/videos.xml", "/xml/feeds/videos.xml"}:
+        return ""
+    channel_ids = parse_qs(feed.query).get("channel_id", [])
+    if len(channel_ids) != 1 or not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", channel_ids[0]):
+        return ""
+    if channel_ids[0] != item.get("youtube_channel_id"):
+        return ""
+    watch = urlsplit(item["url"])
+    video_ids = parse_qs(watch.query).get("v", [])
+    if watch.scheme != "https" or watch.netloc != "www.youtube.com" or watch.path != "/watch":
+        return ""
+    if len(video_ids) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_ids[0]):
+        return ""
+    video_id = video_ids[0]
+    if item["external_id"] != f"yt:video:{video_id}":
+        return ""
+    try:
+        storage = media_location(base)
+    except ValueError:
+        return ""
+    if storage.query:
+        return ""
+    return f"{base.rstrip('/')}/{video_id}.mp4"
 
 
 def copy_video(stream, target, limit, *, deadline=None):
@@ -54,6 +90,8 @@ def fetch_video(location, target, limit):
             path = location.path + ("?" + location.query if location.query else "")
             connection.request("GET", path, headers={"Accept": "video/*, application/octet-stream"})
             with connection.getresponse() as response:
+                if response.status == 404:
+                    raise MediaNotReady("Waiting for the creator's original video file")
                 if response.status != 200:
                     raise ValueError(f"Storage returned HTTP {response.status}; use a direct file link")
                 declared = response.getheader("Content-Length")

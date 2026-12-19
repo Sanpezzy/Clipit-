@@ -3,10 +3,30 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from app import parse_feed
-from media_import import copy_video, fetch_video, media_location
+from media_import import copy_video, fetch_video, media_location, youtube_original_url
 
 
 class MediaImportTests(TestCase):
+    @patch.dict("os.environ", {
+        "CLIPIT_MEDIA_IMPORT_HOSTS": "media.example.com",
+        "CLIPIT_YOUTUBE_ORIGINALS_BASE_URL": "https://media.example.com/originals/",
+    })
+    def test_youtube_original_matches_the_feed_channel_and_video(self):
+        channel = "UC" + "a" * 22
+        video = "ABC123_def-"
+        feed = f"https://www.youtube.com/feeds/videos.xml?channel_id={channel}"
+        entry = f"""<feed xmlns="http://www.w3.org/2005/Atom"
+            xmlns:yt="http://www.youtube.com/xml/schemas/2015"><entry>
+            <id>yt:video:{video}</id><yt:channelId>{channel}</yt:channelId>
+            <title>Original</title><link href="http://www.youtube.com/watch?v={video}" />
+            </entry></feed>"""
+        item = parse_feed(entry.encode())[0]
+        self.assertEqual(youtube_original_url(feed, item), f"https://media.example.com/originals/{video}.mp4")
+        self.assertEqual(youtube_original_url(feed.replace("/feeds/", "/xml/feeds/"), item), f"https://media.example.com/originals/{video}.mp4")
+        self.assertEqual(youtube_original_url(feed, {**item, "external_id": "different"}), "")
+        self.assertEqual(youtube_original_url(feed, {**item, "youtube_channel_id": "different"}), "")
+        self.assertEqual(youtube_original_url(feed.replace("www.youtube.com", "feeds.example.com"), item), "")
+
     def test_atom_retains_video_enclosure_and_ignores_audio_enclosure(self):
         items = parse_feed(b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Original</title>
             <link href="https://example.com/watch" />
