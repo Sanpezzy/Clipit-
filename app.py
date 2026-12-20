@@ -1162,13 +1162,13 @@ class Handler(BaseHTTPRequestHandler):
         if not expected: return True
         authorization=self.headers.get("Authorization", "")
         supplied=authorization[7:] if authorization.startswith("Bearer ") else ""
-        if supplied: return hmac.compare_digest(supplied,expected)
+        if supplied: return supplied.isascii() and hmac.compare_digest(supplied,expected)
         cookies=self.headers.get("Cookie", "")
         for part in cookies.split(";"):
             name,sep,value=part.strip().partition("=")
             if not sep or name!="clipit_session": continue
             expiry,separator,signature=value.partition(".")
-            if not separator or not expiry.isdigit() or int(expiry)<=int(time.time()): return False
+            if not separator or not value.isascii() or not expiry.isdigit() or int(expiry)<=int(time.time()): return False
             expected_signature=hmac.new(expected.encode(),expiry.encode(),hashlib.sha256).hexdigest()
             return hmac.compare_digest(signature,expected_signature)
         return False
@@ -1402,7 +1402,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not expected:
                     self.send_json({"error":"Authentication is not configured"},409); return
                 supplied=self.read_json().get("token", "")
-                if not isinstance(supplied,str) or not hmac.compare_digest(supplied,expected):
+                if not isinstance(supplied,str) or not supplied.isascii() or not hmac.compare_digest(supplied,expected):
                     self.send_json({"error":"Invalid access token"},401); return
                 secure="; Secure" if urlparse(origin or "").scheme=="https" or self.headers.get("X-Forwarded-Proto","").split(",",1)[0].strip().lower()=="https" else ""
                 expiry=str(int(time.time())+28800); signature=hmac.new(expected.encode(),expiry.encode(),hashlib.sha256).hexdigest()
