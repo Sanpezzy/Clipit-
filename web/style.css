@@ -159,3 +159,30 @@ a { color: var(--purple-bright); }
 @media (prefers-reduced-motion: reduce) {
   .button, .toast { transition: none; }
 }
+
+.clip-review {
+  display: grid;
+  grid-template-columns: minmax(0, 240px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.clip-review .preview { margin-top: 0; }
+.clip-review .record-main { display: grid; gap: 8px; }
+.clip-review summary { cursor: pointer; }
+.clip-campaign {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+}
+.clip-campaign h4 { margin: 0 0 6px; }
+.clip-campaign dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 12px;
+  font-size: 13px;
+  margin: 8px 0;
+}
+.clip-campaign dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 650px) {
+  .clip-review { grid-template-columns: minmax(0, 1fr); }
+}
