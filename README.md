@@ -48,7 +48,8 @@ python3 -m unittest discover -s tests -v
 ### Current capabilities
 
 - Record sources and campaigns, including a GTA 6 campaign idea. Feed discovery only runs for HTTPS RSS/Atom sources explicitly added by the operator; no sources are preloaded.
-- Public metadata discovery polls up to 20 explicitly configured HTTPS RSS/Atom feeds every 30 minutes. YouTube channel RSS feeds and gaming podcast feeds can be added as RSS sources. Items are deduplicated and stored with title, URL, summary, publication date, and source provenance. Discovery fetches metadata only, rejects non-public feed hosts and unsafe redirects, caps responses at 2 MB, and never follows media enclosures. New items always require rights review; discovery never creates permission or processing records. Twitch, Kick, and YouTube account/search APIs are not connected and require a separately authorized integration.
+- Public metadata discovery polls up to 20 explicitly configured HTTPS RSS/Atom feeds every 30 minutes. YouTube channel RSS feeds and gaming podcast feeds can be added as RSS sources. Items are deduplicated and stored with title, URL, summary, publication date, and source provenance. Feed requests reject non-public hosts and cap responses at 2 MB. Items without an enabled automatic source and a compatible video enclosure remain metadata records. Twitch, Kick, and YouTube account/search APIs are not connected and require a separately authorized integration.
+- To enable automatic clip drafts, configure private authentication, install the local ASR runtime, and set `CLIPIT_MEDIA_IMPORT_HOSTS` to exact storage hostnames and `CLIPIT_AUTO_IMPORT_SOURCE_IDS` to recorded RSS/Atom source IDs (comma-separated). Each enabled feed needs standing approved clipping rights with an HTTPS evidence URL. A supported feed supplies a stable direct HTTPS video enclosure on an approved host. CLIPIT queues up to three new originals per scan, fetches each file, finds an audio/scene highlight, makes timed captions, and renders one vertical draft for review. For a YouTube channel feed, set `CLIPIT_YOUTUBE_ORIGINALS_BASE_URL` to an approved HTTPS storage directory containing creator-supplied originals named `<YouTube video ID>.mp4`. The channel in the feed entry must match the configured channel. CLIPIT discovers uploads from YouTube and fetches the matching MP4 from this storage. If storage returns 404, Autopilot waits for the original and tries again on a later feed scan. Studio also accepts a direct authorized file URL for an approved discovery. The private Render preview disables both import modes.
 - Upload MP4, MOV, MKV, WebM, and M4V media up to 500 MB. The server stores uploads locally and checks extension, file signature, decodability, and video stream presence. It extracts and persists duration, dimensions, codecs, frame rate, container, byte size, and bitrate with FFprobe.
 - Uploads and source permission requests now create persistent rights records. Human approval requires a documented scope and HTTPS evidence link; expired or unapproved upload rights block moment analysis, clip creation, rendering, and approval. The evidence itself remains user supplied and is not independently validated with the rights holder.
 - When token authentication is enabled, API records, rendered video, and caption tracks require a valid session or bearer token. Static application assets remain available to show the login screen.
@@ -64,3 +65,29 @@ python3 -m unittest discover -s tests -v
 ### Important limits
 
 This is a runnable local development build, not a production deployment. Authentication is an optional single-token access gate, not user or role management. It has no account integrations, broad creator search, campaign marketplace discovery, general background scheduler, or confirmed platform publishing. Feed polling and the video queue run only while the host is running. Tiny-model transcripts can be inaccurate, and scene/audio activity are heuristics; both require human review. Do not upload media unless you have the rights to do so, and do not treat user-entered financial evidence or platform outcomes as independently verified by the external service. Keep real media and financial records out of public repositories.
+
+### Private $0 test preview (not production)
+The Dockerfile is a new isolated, read-only preview of the existing six-screen
+application, not a production service. It requires a strong random
+`CLIPIT_AUTH_TOKEN` (32+ URL-safe characters) configured in the **host's secret
+settings**, never committed. It uses a throwaway SQLite database under /tmp;
+all business-record writes, uploads, external publishing and background jobs
+are blocked. There is no production data migration. Free hosts can sleep,
+restart, or delete local data; do not use the preview for real business records.
+
+For a Render free web service: connect this repository, choose Docker runtime
+and the Free plan; set health path `/api/health/startup`. Supply the required
+login token using the environment/secret settings. Render supplies PORT;
+never select a paid plan or attach a paid disk for this preview.
+
+To verify a Twitch account, register your app's *exact* HTTPS redirect URL:
+`https://<your-deployed-host>/api/connections/twitch/callback` in the official
+Twitch developer console and add CLIPIT_TWITCH_CLIENT_ID,
+CLIPIT_TWITCH_CLIENT_SECRET and CLIPIT_TWITCH_REDIRECT_URI to the host secret
+settings. In Operations, enter the expected Twitch username, select Connect
+Twitch and authorize. A wrong account is rejected. This preview requests no
+additional Twitch scopes and verifies only the OAuth identity; it does not
+discover or publish clips. Tokens stay in process memory and are not persisted;
+reconnect after a restart or token expiration. The user can disconnect on
+the dashboard or in Twitch settings. The permanent deployment still requires
+durable storage, secure credential lifecycle, operational hardening and review.
