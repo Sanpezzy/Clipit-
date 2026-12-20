@@ -126,11 +126,82 @@ function renderDiscover() {
 function renderClips() {
   $('#clip-source').innerHTML='<option value="">Choose an uploaded video</option>'+state.uploads.map(u=>`<option value="${esc(u.id)}" ${u.rights_status!=='approved'?'disabled':''}>${esc(u.discovery_title || u.filename)} · ${(u.bytes/1024/1024).toFixed(1)} MB · ${u.metadata?`${Number(u.metadata.duration_seconds).toFixed(1)}s ${u.metadata.width}×${u.metadata.height}`:'metadata unavailable'}${u.transcribed?' · captions ready':''} · rights ${esc(u.rights_status)}</option>`).join('');
   $('#submission-clip').innerHTML='<option value="">Choose a clip</option>'+state.clips.map(c=>`<option value="${esc(c.id)}">${esc(c.title)} · ${esc(c.status)}</option>`).join('');
-  const rows=state.clips.map(c=>`<article class="record-row"><div class="record-main"><h3>${esc(c.title)} <span class="tag ${c.status==='approved'?'green':c.status==='failed'||c.status==='blocked'?'orange':''}">${esc(c.status.replaceAll('_',' '))}</span></h3><p>Source: ${esc(c.source_name)} · ${Number(c.start_seconds).toFixed(1)}s–${Number(c.end_seconds).toFixed(1)}s · Moment ${Number(c.moment_seconds).toFixed(1)}s<br>Quality check: ${esc(c.quality)}${c.caption?`<br>Manual caption override: ${esc(c.caption)}`:''}${c.error?`<br>${c.quality==='manual_check'?'Review note':'Error'}: ${esc(c.error)}`:''}</p>${c.output_path?`<video class="preview" controls src="/media/${encodeURIComponent(c.id)}"><track kind="captions" src="/media/${encodeURIComponent(c.id)}.vtt" srclang="${esc(state.uploads.find(u=>u.id===c.source_path.split('/').pop())?.transcript_language||'en')}" label="Captions" default></video>`:''}</div><div class="record-actions">${c.status!=='approved'?`<button class="button secondary" data-render="${esc(c.id)}">${c.output_path?'Re-render':'Render vertical'}</button>`:''}${c.output_path&&c.status!=='approved'?`<button class="button primary" data-approve="${esc(c.id)}">Approve after preview</button>`:''}</div></article>`).join('');
-  $('#clips-list').innerHTML=rows;
+  $('#clips-list').innerHTML = state.clips.map(renderClipReview).join('')
+    || '<div class="empty-state">Create a clip to review it here.</div>';
+  $$('#clips-list [data-moment-analysis]').forEach(details => {
+    details.addEventListener('toggle', async () => {
+      if (!details.open || details.dataset.loaded) return;
+      const result = $('p', details);
+      details.dataset.loaded = 'true';
+      result.textContent = 'Loading analysis…';
+      try {
+        const moments = await api('/api/moments?source_id=' + encodeURIComponent(details.dataset.assetId));
+        const match = moments.find(moment => moment.seconds === Number(details.dataset.momentSeconds));
+        result.textContent = match
+          ? `${Number(match.score).toFixed(2)} / 1 · ${match.signals.map(signal => signal.replaceAll('_', ' ')).join(', ')}. Audio and scene detection only.`
+          : 'There is no saved detection score at this timestamp.';
+      } catch (error) {
+        delete details.dataset.loaded;
+        result.textContent = 'Analysis unavailable. Reopen to retry.';
+      }
+    });
+  });
   $$('[data-render]').forEach(btn=>btn.addEventListener('click',()=>render(btn.dataset.render)));
   $$('[data-approve]').forEach(btn=>btn.addEventListener('click',()=>approve(btn.dataset.approve)));
 }
+function renderClipReview(clip) {
+  const assetId = clip.source_path.split('/').pop();
+  const asset = state.uploads.find(upload => upload.id === assetId);
+  const mediaUrl = '/media/' + encodeURIComponent(clip.id);
+  const statusTone = clip.status === 'approved' ? 'green' : '';
+  const campaign = state.campaigns.find(item => item.id === clip.campaign_id);
+  return `<article class="record-row clip-review">
+    ${clip.output_path ? `
+      <video class="preview" controls playsinline preload="metadata" aria-label="${esc(clip.title)}" src="${mediaUrl}">
+        <track kind="captions" src="${mediaUrl}.vtt" srclang="${esc(asset?.transcript_language || 'en')}" label="Captions" default>
+      </video>` : '<p class="muted">Render a vertical preview to review the video and captions.</p>'}
+    <div class="record-main">
+      <h3>${esc(clip.title)} <span class="tag ${statusTone}">${esc(clip.status.replaceAll('_', ' '))}</span></h3>
+      <p>${esc(clip.source_name)} · ${Number(clip.start_seconds).toFixed(1)}–${Number(clip.end_seconds).toFixed(1)}s</p>
+      <p>Quality check · ${esc(clip.quality.replaceAll('_', ' '))}${clip.error ? ` · ${esc(clip.error)}` : ''}</p>
+      <p>Captions · ${clip.caption ? esc(clip.caption) : asset?.transcribed ? 'Source transcript' : 'No transcript recorded'}</p>
+      <details data-moment-analysis data-asset-id="${esc(assetId)}" data-moment-seconds="${esc(clip.moment_seconds)}">
+        <summary>Moment detection at ${Number(clip.moment_seconds).toFixed(1)}s</summary>
+        <p></p>
+      </details>
+      ${renderClipCampaign(clip, campaign)}
+      <div class="record-actions">
+        ${clip.status !== 'approved' ? `<button class="button secondary" data-render="${esc(clip.id)}">${clip.output_path ? 'Re-render' : 'Render vertical'}</button>` : ''}
+        ${clip.output_path && clip.status !== 'approved' ? `<button class="button primary" data-approve="${esc(clip.id)}">Approve after preview</button>` : ''}
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderClipCampaign(clip, campaign) {
+  if (!campaign) return `<section class="clip-campaign">
+    <h4>Campaign</h4><p>${clip.campaign_id ? 'Linked campaign details unavailable.' : 'No campaign linked.'}</p>
+  </section>`;
+  const rates = {flat: 'flat', per_view: 'per view', per_1000_views: 'per 1,000 views'};
+  const eligible = campaign.eligibility?.status === 'eligible';
+  const submission = state.submissions.find(item => item.clip_id === clip.id
+    && item.campaign_id === campaign.id && item.estimated_payout_cents != null);
+  const estimate = submission?.estimated_payout_cents ?? (campaign.rate_basis === 'flat' ? campaign.rate_cents : null);
+  const basis = Object.hasOwn(rates, campaign.rate_basis) ? rates[campaign.rate_basis] : '';
+  return `<section class="clip-campaign">
+    <h4>${esc(campaign.name)}</h4>
+    <p>${esc(campaign.platform || 'Platform unavailable')} · ${esc(campaign.status.replaceAll('_', ' '))} · ${eligible ? 'Eligible' : esc(campaign.eligibility?.status || 'Eligibility unknown')}</p>
+    <dl>
+      <dt>Deadline</dt><dd>${date(campaign.deadline_at)}</dd>
+      <dt>Rate</dt><dd>${money(campaign.rate_cents)}${campaign.rate_cents != null && basis ? ' ' + basis : ''}</dd>
+      <dt>Required views</dt><dd>${campaign.required_views == null ? 'Unavailable' : Number(campaign.required_views).toLocaleString()}</dd>
+      <dt>Estimated payout</dt><dd>${estimate == null ? 'Unavailable' : money(estimate)}${submission ? ' (recorded submission estimate)' : ''}</dd>
+    </dl>
+    ${campaign.submission_conditions ? `<p>${esc(campaign.submission_conditions)}</p>` : ''}
+    ${campaign.eligibility?.reasons?.length ? `<p>${esc(campaign.eligibility.reasons.map(reason => reason.message).join(' · '))}</p>` : ''}
+  </section>`;
+}
+
 function renderDistributionRequests() {
   const form = $('#distribution-request-form');
   const clips = form.elements.clip_id;
