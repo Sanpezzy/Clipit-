@@ -1701,7 +1701,8 @@ class Handler(BaseHTTPRequestHandler):
         self.serve_static(path)
 
     def serve_static(self, path):
-        rel = "index.html" if path == "/" else path.lstrip("/")
+        pages = {"/command", "/discover", "/clips", "/distribution", "/profit", "/operations"}
+        rel = "index.html" if path == "/" or path.removesuffix("/") in pages else path.lstrip("/")
         target = (ROOT / "web" / rel).resolve()
         webroot = (ROOT / "web").resolve()
         if not target.is_relative_to(webroot) or not target.is_file():

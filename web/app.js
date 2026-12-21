@@ -444,7 +444,7 @@ function renderActivity() {
     ...state.approvals.map(x=>({kind:`Approval ${x.status}`,name:x.kind,at:x.created_at,icon:'⌘'})),
   ].sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0,6);
   $('#activity-list').innerHTML=events.length?events.map(x=>`<div class="activity-row"><span class="activity-icon">${esc(x.icon)}</span><div><b>${esc(x.kind)}</b><small>${esc(x.name)}</small></div><time>${date(x.at)}</time></div>`).join(''):`<div class="empty-state"><span class="empty-icon">◷</span><b>No activity yet</b><p>Add an authorized source or upload a video to get started.</p><button class="button secondary" data-jump="discover">Explore opportunities</button></div>`;
-  $$('#activity-list [data-jump]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.jump)));
+  $$('#activity-list [data-jump]').forEach(b=>b.addEventListener('click',()=>b.dataset.panel ? openPanel(b.dataset.jump,b.dataset.panel) : go(b.dataset.jump)));
 }
 let refreshVersion=0;
 async function refresh(event) {
@@ -633,7 +633,7 @@ async function approveDiscoveryProcessing(id) {
   }
 }
 $$('.nav-link').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();go(a.dataset.page);}));
-$$('[data-jump]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.jump)));
+$$('[data-jump]').forEach(b=>b.addEventListener('click',()=>b.dataset.panel ? openPanel(b.dataset.jump,b.dataset.panel) : go(b.dataset.jump)));
 window.addEventListener('hashchange',()=>go(location.hash.slice(1)));
 $('#refresh').addEventListener('click',refresh);
 $('#retry-workspace').onclick=async()=>{await initialize();if ($('#auth-gate').hidden && $('#workspace-notice').hidden) focusTarget($('.page.active h1'));};
@@ -818,7 +818,7 @@ async function initialize(afterSignIn = false) {
     if(session.required&&!session.authenticated){
       if (afterSignIn === true) $('#auth-error').textContent='Sign-in did not persist. Open the preview directly in a new browser tab and sign in there. If this continues, check the hosted owner session.';
       workspaceNotice();$('#health-pill').innerHTML='<i style="background:#e2aa54"></i> Sign in required';return;}
-    setPage(location.hash.slice(1)||'command');
+    setPage(location.hash.slice(1) || location.pathname.split('/')[1] || 'command');
     await refresh();
   } catch(error) { $('#health-pill').textContent='Connection unavailable';workspaceNotice(error.message,true); }
 }

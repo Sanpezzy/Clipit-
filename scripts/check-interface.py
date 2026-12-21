@@ -17,6 +17,17 @@ TOKEN = "local-interface-test-token-only-12345"
 
 
 def check(page):
+    # Check wiring even for controls hidden behind prerequisites.
+    page.add_init_script("""{
+        const events = new WeakMap();
+        const register = EventTarget.prototype.addEventListener;
+        EventTarget.prototype.addEventListener = function(type, ...args) {
+            if (!events.has(this)) events.set(this,new Set());
+            events.get(this).add(type);
+            return register.call(this,type,...args);
+        };
+        window.hasAction = (el,type) => !!el && (!!el['on'+type] || !!events.get(el)?.has(type));
+    }""")
     errors = []
     page.on("pageerror", lambda err: errors.append(str(err)))
     page.set_default_timeout(60000)
@@ -182,6 +193,47 @@ def check(page):
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (width,route)
             assert not page.evaluate("""[...document.querySelectorAll('.active.page :is(input,textarea,select)')]
                 .some(e=>e.offsetWidth && !e.labels.length && !e.hasAttribute('aria-label'))"""), route
+    for select, target in [
+        ("#start-original","#original"),
+        ('[data-stage="rights"]','#permissions-list'),
+        ('[data-stage="analysis"]','#clip-source'),
+        ('[data-stage="review"]','#clips-list'),
+        ('[data-stage="delivery"]','#distribution-request-form'),
+        ('[data-panel="#tasks-list"]','#tasks-list'),
+        ('[data-panel="#source-form"]','#source-form'),
+    ]:
+        page.click('.brand')
+        page.click(select)
+        expect(page.locator(target)).to_be_focused(timeout=2500)
+    page.click('#add-campaign-shortcut')
+    expect(page.locator('#campaign-form input[name=name]')).to_be_focused()
+    for target in ('#source-form input[name=name]', '#upload-form'):
+        page.click('nav [data-page=operations]')
+        page.click(f'[data-panel="{target}"]')
+        expect(page.locator(target)).to_be_focused()
+    page.click('nav [data-page=profit]')
+    page.click('[data-open-ledger]')
+    expect(page.locator('#ledger-form input[name=amount_cents]')).to_be_focused()
+    audit=page.evaluate("""() => {
+        const buttons=[...document.querySelectorAll('button')];
+        const missing=buttons.filter(b=>!hasAction(b,'click') &&
+            !(b.type==='submit' && hasAction(b.form,'submit')) &&
+            !(b.type==='reset' && b.form));
+        return [buttons.length, missing.map(b=>b.id || b.innerText),
+            [...document.querySelectorAll('a[href]')].filter(a=>!a.getAttribute('href') ||
+            (a.hash && !document.getElementById(a.hash.slice(1)) &&
+            !document.getElementById('page-'+a.hash.slice(1)))).map(a=>a.href)];
+    }""")
+    print("Buttons inspected, missing actions, broken links", audit)
+    assert not audit[1] and not audit[2],audit
+    for route in ("command","discover","clips","distribution","profit","operations","operations/"):
+        assert page.goto(f"{URL}/{route}").status == 200
+        expect(page.locator(f"#page-{route.strip('/')} h1")).to_be_visible()
+        expect(page.locator("#health-pill")).to_contain_text("System online")
+    page.reload()
+    expect(page.locator("#page-operations h1")).to_be_visible()
+    assert page.request.get(URL+"/missing-page").status == 404
+    assert page.request.get(URL+"/api/missing").status == 404
     assert not errors,errors
 
 
