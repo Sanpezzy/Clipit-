@@ -40,6 +40,9 @@ import story_engine
 import sourcing
 import editing
 import publishing
+import supervisor
+
+MANAGER = None
 from youtube_connection import YouTubeConnection
 
 youtube_connection = YouTubeConnection()
@@ -84,6 +87,8 @@ CREATE TABLE IF NOT EXISTS dispatches(
     target TEXT NOT NULL, state TEXT NOT NULL, receipt TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS ranked_cuts(clip_id TEXT PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE, score INTEGER, spoken TEXT);
+CREATE TABLE IF NOT EXISTS hq_policy(id INTEGER PRIMARY KEY CHECK(id=1), auto_edit INTEGER NOT NULL);
+INSERT OR IGNORE INTO hq_policy VALUES(1,0);
 CREATE TABLE IF NOT EXISTS auto_edits(
     permission_id TEXT PRIMARY KEY REFERENCES permissions(id),
     clip_id TEXT UNIQUE REFERENCES clips(id)
@@ -504,6 +509,7 @@ def init_db():
         # Additive migrations preserve records created by earlier CLIPIT LIVE builds.
         ledger_columns = {row[1] for row in db.execute("PRAGMA table_info(ledger)")}
         for name, definition in (
+            ("task_id", "TEXT REFERENCES tasks(id) ON DELETE SET NULL"),
             ("record_type", "TEXT NOT NULL DEFAULT 'legacy'"),
             ("verification", "TEXT NOT NULL DEFAULT 'unverified'"),
             ("evidence_url", "TEXT NOT NULL DEFAULT ''"),
@@ -1083,8 +1089,11 @@ def process_next_video_task():
         else: raise ValueError("Unsupported video task")
     except (ValueError,KeyError,TypeError,RuntimeError,sqlite3.Error,OSError,subprocess.SubprocessError) as exc:
         status="failed"; error=str(exc)[:500]; result={}
+    encoded = json.dumps(result,separators=(",",":"))
+    if len(encoded)>16000 and "moments" in result:
+        encoded = json.dumps({**result,"moments":result["moments"][:60],"moment_count":len(result["moments"])})
     with connect() as db:
-        db.execute("UPDATE tasks SET status=?,error=?,result=?,updated_at=? WHERE id=?",(status,error,json.dumps(result,separators=(",",":"))[:16000],now(),task["id"]))
+        db.execute("UPDATE tasks SET status=?,error=?,result=?,updated_at=? WHERE id=?",(status,error,encoded,now(),task["id"]))
     return {**task,"status":status,"error":error,"result":result}
 
 def background_worker(stop_event=None, poll_seconds=0.5):
@@ -1104,8 +1113,8 @@ def recover_interrupted_video_tasks():
 def start_background_worker():
     global WORKER_THREAD
     with WORKER_LOCK:
-        recover_interrupted_video_tasks()
         if WORKER_THREAD and WORKER_THREAD.is_alive(): return WORKER_THREAD
+        recover_interrupted_video_tasks()
         WORKER_THREAD=threading.Thread(target=background_worker,name="clipit-video-worker",daemon=True)
         WORKER_THREAD.start()
         return WORKER_THREAD
@@ -1573,10 +1582,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(rows); return
         if path == "/api/summary":
             with connect() as db:
+                auto_edit = bool(db.execute("SELECT auto_edit FROM hq_policy").fetchone()[0])
                 counts = {t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("sources", "campaigns", "clips", "tasks", "approvals", "permissions")}
-                totals = db.execute("SELECT kind,record_type,verification,status,SUM(amount_cents) AS cents FROM ledger WHERE amount_cents IS NOT NULL GROUP BY kind,record_type,verification,status").fetchall()
+                totals = db.execute("SELECT task_id,kind,record_type,verification,status,SUM(amount_cents) AS cents FROM ledger WHERE amount_cents IS NOT NULL GROUP BY task_id,kind,record_type,verification,status").fetchall()
                 health = db.execute("SELECT status,COUNT(*) AS n FROM tasks GROUP BY status").fetchall()
             amounts = {"revenue":0,"expense":0,"fee":0,"payout":0,"simulated_revenue":0,"simulated_expense":0,"simulated_fee":0,"simulated_payout":0}
+            jobs = {}
             pending_payouts = 0
             for row in totals:
                 cents = row["cents"] or 0
@@ -1586,14 +1597,20 @@ class Handler(BaseHTTPRequestHandler):
                     pending_payouts += cents
                 if row["record_type"] != "actual" or row["verification"] != "verified":
                     continue
+                task_id = row["task_id"]
+                if task_id:
+                    job = jobs.setdefault(task_id, {"profit":0,"payout":0})
                 if row["kind"] == "revenue" and row["status"] in {"approved","paid","recorded"}:
                     amounts["revenue"] += cents
+                    if task_id: job["profit"] += cents
                 elif row["kind"] in {"expense","fee"} and row["status"] in {"paid","recorded"}:
                     amounts[row["kind"]] += cents
+                    if task_id: job["profit"] -= cents
                 elif row["kind"] == "payout" and row["status"] == "paid":
                     amounts["payout"] += cents
+                    if task_id: job["payout"] += cents
             revenue = amounts["revenue"]; expense = amounts["expense"]; fees = amounts["fee"]
-            self.send_json({"counts": counts, "revenue_cents": revenue, "expenses_cents": expense, "fees_cents": fees, "profit_cents": revenue-expense-fees, "payouts_cents": amounts["payout"], "pending_payout_cents": pending_payouts, "simulated_revenue_cents": amounts["simulated_revenue"], "simulated_expenses_cents": amounts["simulated_expense"], "simulated_fees_cents": amounts["simulated_fee"], "simulated_payouts_cents": amounts["simulated_payout"], "task_status": {r["status"]: r["n"] for r in health}, "currency": "USD", "note": "Profit includes only evidence-backed actual records in recognized statuses. Legacy, unverified, simulated, and pending amounts are excluded."}); return
+            self.send_json({"jobs":jobs,"auto_edit":auto_edit,"supervisor": MANAGER.snapshot() if MANAGER else None, "counts": counts, "revenue_cents": revenue, "expenses_cents": expense, "fees_cents": fees, "profit_cents": revenue-expense-fees, "payouts_cents": amounts["payout"], "pending_payout_cents": pending_payouts, "simulated_revenue_cents": amounts["simulated_revenue"], "simulated_expenses_cents": amounts["simulated_expense"], "simulated_fees_cents": amounts["simulated_fee"], "simulated_payouts_cents": amounts["simulated_payout"], "task_status": {r["status"]: r["n"] for r in health}, "currency": "USD", "note": "Profit includes only evidence-backed actual records in recognized statuses. Legacy, unverified, simulated, and pending amounts are excluded."}); return
         if path == "/api/library/sound":
             name=parse_qs(urlparse(self.path).query).get("name",[""])[0]
             sound=library.effects(DATA_DIR).get(name)
@@ -1701,7 +1718,7 @@ class Handler(BaseHTTPRequestHandler):
         self.serve_static(path)
 
     def serve_static(self, path):
-        pages = {"/command", "/discover", "/clips", "/distribution", "/profit", "/operations"}
+        pages = {"/command", "/discover", "/clips", "/distribution", "/profit", "/operations", "/hq"}
         rel = "index.html" if path == "/" or path.removesuffix("/") in pages else path.lstrip("/")
         target = (ROOT / "web" / rel).resolve()
         webroot = (ROOT / "web").resolve()
@@ -1735,6 +1752,14 @@ class Handler(BaseHTTPRequestHandler):
                 secure="; Secure" if urlparse(origin or "").scheme=="https" or self.headers.get("X-Forwarded-Proto","").split(",",1)[0].strip().lower()=="https" else ""
                 self.send_response(204); self.send_header("Set-Cookie",f"clipit_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"); self.send_header("Cache-Control","no-store"); self.end_headers(); return
             if path.startswith("/api/") and not self.require_auth(): return
+            if path == "/api/hq/policy":
+                enabled = self.read_json().get("auto_edit")
+                if type(enabled) is not bool:
+                    raise ValueError("Choose whether to edit newly approved uploads.")
+                with connect() as db:
+                    db.execute("UPDATE hq_policy SET auto_edit=? WHERE id=1", (enabled,))
+                self.send_json({"auto_edit":enabled})
+                return
             if path == "/api/series/schedule":
                 try:
                     self.send_json(schedule_season(self.read_json()),201)
@@ -2084,11 +2109,39 @@ class Handler(BaseHTTPRequestHandler):
                 if evidence_url and not https_evidence(evidence_url): raise ValueError("Evidence URL must be a valid https URL without credentials")
                 if verification == "verified" and not evidence_url: raise ValueError("Verified financial records require an https evidence URL")
                 if record_type == "simulated" and verification == "verified": raise ValueError("Simulated records cannot be verified actuals")
-                record=add_record("ledger", {"kind":kind,"amount_cents":cents,"currency":currency,"campaign_id":d.get("campaign_id") or None,"reference":str(d.get("reference", ""))[:160],"status":status,"record_type":record_type,"verification":verification,"evidence_url":evidence_url,"occurred_at":occurred_at,"notes":str(d.get("notes", ""))[:1000]})
+                task_id=d.get("task_id") or None
+                reference=str(d.get("reference","")).strip()
+                if len(reference)>160:
+                    raise ValueError("Use a reference up to 160 characters.")
+                if verification=="verified" and cents is None:
+                    raise ValueError("Enter the amount from the payment evidence.")
+                with connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if task_id and (not isinstance(task_id,str) or not db.execute("SELECT 1 FROM tasks WHERE id=?",(task_id,)).fetchone()):
+                        raise ValueError("Select an existing job.")
+                    if verification=="verified" and reference and db.execute(
+                            """SELECT 1 FROM ledger WHERE verification='verified' AND record_type='actual'
+                               AND kind=? AND reference=? AND status!='failed'""",(kind,reference)).fetchone():
+                        raise ValueError("This transaction reference has already been recorded for that entry type.")
+                    record=add_record("ledger", {"task_id":task_id,"kind":kind,"amount_cents":cents,"currency":currency,"campaign_id":d.get("campaign_id") or None,"reference":reference,"status":status,"record_type":record_type,"verification":verification,"evidence_url":evidence_url,"occurred_at":occurred_at,"notes":str(d.get("notes", ""))[:1000]},db)
                 self.send_json(record,201); return
+            if re.fullmatch(r"/api/tasks/[a-f0-9-]+/complete", path):
+                self.read_json()
+                with connect() as db:
+                    changed = db.execute("""UPDATE tasks SET status='completed', updated_at=?
+                        WHERE id=? AND status='queued' AND kind NOT IN
+                        ('detect_moments','transcribe_asset','animate_episode','render_clip')""",
+                        (now(), path.split("/")[3])).rowcount
+                    if not changed:
+                        raise ValueError("Only open manual tasks can be marked done.")
+                self.send_json({"status":"completed"})
+                return
             if path == "/api/tasks":
                 d=self.read_json(); kind=required(d,"kind",50)
-                if kind=="animate_episode": raise ValueError("Use the series workflow.")
+                if kind in VIDEO_TASK_KINDS or kind=="animate_episode":
+                    raise ValueError("Start video tasks through Clips or the series workflow.")
+                if len(json.dumps(d.get("payload",{}))) > 4000:
+                    raise ValueError("Task details exceed 4000 characters.")
                 task=add_record("tasks", {"kind":kind,"payload":json.dumps(d.get("payload",{}))[:4000],"status":"queued","error":"","updated_at":now()})
                 self.send_json(task,201); return
             if path == "/api/approvals":
@@ -2126,7 +2179,10 @@ class Handler(BaseHTTPRequestHandler):
                     if decision=="approved":
                         if not permission["scope"].strip() or not https_evidence(permission["evidence_url"]): raise ValueError("Add an https evidence URL and scope before approving rights")
                         if permission["expires_at"] and not permission_is_active({**permission,"status":"approved"}): raise ValueError("Permission expiry must be in the future")
-                    auto_cut = decision=="approved" and d.get("auto_cut") is True
+                    automatic = bool(db.execute("SELECT auto_edit FROM hq_policy").fetchone()[0])
+                    standalone = bool(permission["asset_id"] and not permission["source_id"])
+                    auto_cut = decision=="approved" and (d.get("auto_cut") is True or
+                               ("auto_cut" not in d and automatic and standalone))
                     if auto_cut:
                         if not permission["asset_id"] or permission["source_id"]:
                             raise ValueError("Automatic cuts require a standalone upload.")
@@ -2148,7 +2204,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         enqueue_task("detect_moments",{"asset_id":permission["asset_id"]})
                     if speech_model_available(): enqueue_task("transcribe_asset",{"asset_id":permission["asset_id"]})
-                self.send_json({"id":permission_id,"status":decision}); return
+                self.send_json({"id":permission_id,"status":decision,"auto_cut":auto_cut}); return
             if path == "/api/submissions":
                 d=self.read_json(); clip_id=required(d,"clip_id",80); platform=required(d,"platform",80)
                 status=d.get("status","prepared")
@@ -2392,15 +2448,21 @@ def main():
         raise SystemExit(f"Port {port} is occupied by an unhealthy or unrelated process; refusing to launch a duplicate")
     init_db()
     server=ThreadingHTTPServer((host,port),Handler)
-    start_background_worker()
+    global MANAGER
     with connect() as db:
         db.execute("UPDATE dispatches SET state='unconfirmed' WHERE state='sending'")
-    if os.getenv("CLIPIT_ANALYTICS")=="1" and len(os.getenv("CLIPIT_AUTH_TOKEN",""))>=32:
-        threading.Thread(target=insights.worker,args=(connect,),daemon=True).start()
-    threading.Thread(target=publishing_worker, name="clipit-delivery", daemon=True).start()
+    starters = {
+        "Editing & animation": start_background_worker,
+        "Feed discovery": start_discovery_scheduler,
+        "Scheduled delivery": lambda: supervisor.launch("clipit-delivery", publishing_worker),
+    }
+    if os.getenv("CLIPIT_ANALYTICS")=="1" and len(token)>=32:
+        starters["Analytics"] = lambda: supervisor.launch("clipit-analytics", insights.worker, connect)
     if os.getenv("CLIPIT_RESEARCH","1")=="1":
-        threading.Thread(target=seo.worker,args=(connect,),daemon=True).start()
-    start_discovery_scheduler()
+        starters["Keyword research"] = lambda: supervisor.launch("clipit-research", seo.worker, connect)
+    MANAGER = supervisor.Supervisor(starters)
+    MANAGER.check()
+    supervisor.launch("clipit-supervisor", MANAGER.run)
     print(f"CLIPIT LIVE listening on http://{host}:{port}; local data: {DATA_DIR}",flush=True)
     server.serve_forever()
 

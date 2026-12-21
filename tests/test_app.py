@@ -330,6 +330,38 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(report["recent"][0]["completed"],150)
         self.assertEqual(report["recent"][0]["origin"],"reported")
 
+    def test_hq_links_real_records_without_counting_payout_twice(self):
+        _,task=self.request("POST","/api/tasks",dict(kind="client_batch"))
+        self.assertEqual(self.request("POST","/api/tasks",dict(kind="render_clip"))[0],400)
+        complete=f"/api/tasks/{task['id']}/complete"
+        self.assertEqual(self.request("POST",complete,{})[0],200)
+        self.assertEqual(self.request("POST",complete,{})[0],400)
+        for kind,amount in (("revenue",9000),("fee",500),("expense",300),("payout",8500)):
+            entry=dict(task_id=task["id"],kind=kind,amount_cents=amount,reference="receipt-1",
+                       status="paid",verification="verified",evidence_url="https://example.org/proof")
+            self.assertEqual(self.request("POST","/api/ledger",entry)[0],201)
+            self.assertEqual(self.request("POST","/api/ledger",entry)[0],400)
+        self.request("POST","/api/ledger",dict(task_id=task["id"],kind="revenue",amount_cents=7000,record_type="simulated"))
+        summary=self.request("GET","/api/summary")[1]
+        self.assertEqual(summary["jobs"][task["id"]],dict(profit=8200,payout=8500))
+        self.assertEqual(summary["profit_cents"],8200)
+
+    def test_hq_controls_only_new_approved_work(self):
+        self.addCleanup(self.request,"POST","/api/hq/policy",{"auto_edit":False})
+        self.assertEqual(self.request("POST","/api/hq/policy",{"auto_edit":"yes"})[0],400)
+        self.assertEqual(self.request("POST","/api/hq/policy",{"auto_edit":True})[0],200)
+        for decision in ("rejected","approved"):
+            grant=self.approve_asset(decision+".mp4")
+            with app.connect() as db:
+                db.execute("UPDATE permissions SET status='pending' WHERE id=?",(grant["id"],))
+            code,result=self.request("POST",f"/api/permissions/{grant['id']}/decide",dict(decision=decision))
+            self.assertEqual(code,200)
+            self.assertEqual(result["auto_cut"],decision=="approved")
+        jobs=self.request("GET","/api/tasks")[1]
+        self.assertTrue(jobs)
+        self.assertTrue(all(job["payload"]["asset_id"]=="approved.mp4" for job in jobs))
+        self.assertEqual(self.request("POST",f"/api/tasks/{jobs[0]['id']}/complete",{})[0],400)
+
     def test_auto_cut_render(self):
         app.UPLOAD_DIR.mkdir(exist_ok=True)
         asset = app.UPLOAD_DIR / "scene.mp4"

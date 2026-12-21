@@ -187,7 +187,7 @@ def check(page):
     expect(page.locator('#lab-title')).to_have_text('Learning from auto cuts')
     for width in (1440,390):
         page.set_viewport_size({"width":width,"height":850})
-        for route in ("command","discover","clips","distribution","profit","operations"):
+        for route in ("command","discover","clips","distribution","profit","hq","operations"):
             page.locator(f"nav [data-page={route}]").press("Enter")
             expect(page.locator(f"#page-{route} h1")).to_be_focused()
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (width,route)
@@ -203,13 +203,13 @@ def check(page):
         ('[data-panel="#source-form"]','#source-form'),
     ]:
         page.click('.brand')
-        page.click(select)
+        page.click("#page-command "+select)
         expect(page.locator(target)).to_be_focused(timeout=2500)
     page.click('#add-campaign-shortcut')
     expect(page.locator('#campaign-form input[name=name]')).to_be_focused()
     for target in ('#source-form input[name=name]', '#upload-form'):
         page.click('nav [data-page=operations]')
-        page.click(f'[data-panel="{target}"]')
+        page.click(f'#page-operations [data-panel="{target}"]')
         expect(page.locator(target)).to_be_focused()
     page.click('nav [data-page=profit]')
     page.click('[data-open-ledger]')
@@ -226,7 +226,7 @@ def check(page):
     }""")
     print("Buttons inspected, missing actions, broken links", audit)
     assert not audit[1] and not audit[2],audit
-    for route in ("command","discover","clips","distribution","profit","operations","operations/"):
+    for route in ("command","discover","clips","distribution","profit","hq","operations","operations/"):
         assert page.goto(f"{URL}/{route}").status == 200
         expect(page.locator(f"#page-{route.strip('/')} h1")).to_be_visible()
         expect(page.locator("#health-pill")).to_contain_text("System online")
@@ -234,7 +234,73 @@ def check(page):
     expect(page.locator("#page-operations h1")).to_be_visible()
     assert page.request.get(URL+"/missing-page").status == 404
     assert page.request.get(URL+"/api/missing").status == 404
+    expect(page.locator('#team-status')).to_have_text('Monitoring workers')
+    expect(page.locator('#team-workers')).to_contain_text('Scheduled delivery')
+    page.once('dialog',lambda dialog:dialog.accept('review_footage'))
+    page.click('#add-task')
+    page.click('[data-finish-task]')
+    expect(page.locator('#tasks-list')).to_contain_text('completed')
+    page.click('nav [data-page=hq]')
+    expect(page.locator('#hq-status')).to_have_text('Monitoring workers')
+    page.click('[data-job-entry]')
+    assert page.input_value('#ledger-job')
+    page.fill('#ledger-form [name=amount_cents]','9000')
+    page.select_option('#ledger-form [name=verification]','verified')
+    page.fill('#ledger-form [name=evidence_url]','https://example.org/test-receipt')
+    page.click('#ledger-form button')
+    expect(page.locator('#ledger-form .feedback')).to_contain_text('Entry recorded')
+    page.click('nav [data-page=hq]')
+    expect(page.locator('#hq-history')).to_contain_text('Profit $90.00')
+    for route,panel in [('discover','original'),('operations','permissions-list'),('distribution','distribution-request-form'),('profit','ledger-panel')]:
+        page.click(f'#page-hq .hq-actions [data-jump={route}]')
+        expect(page.locator('#'+panel)).to_be_focused()
+        page.click('nav [data-page=hq]')
+    page.click('#hq-policy')
+    expect(page.locator('#hq-policy')).to_have_text('Auto edit on · Pause')
+    page.reload()
+    expect(page.locator('#hq-policy')).to_have_text('Auto edit on · Pause')
+    page.click('#hq-policy')
+    expect(page.locator('#hq-policy')).to_have_text('Enable auto edit')
+    page.click('#hq-policy')
+    expect(page.locator('#hq-policy')).to_have_text('Auto edit on · Pause')
+    page.click('#page-hq [data-jump=clips]')
+    expect(page.locator('#upload-form')).to_be_focused()
+    if os.getenv("CLIPIT_TEST_MEDIA"):
+        exercise_auto_cut(page)
+    expect(page.locator('#team-status')).to_have_text('Monitoring workers')
+    page.click('nav [data-page=hq]')
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
     assert not errors,errors
+
+
+def exercise_auto_cut(page):
+    with tempfile.TemporaryDirectory() as directory:
+        video=Path(directory)/'check.mp4'
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=size=320x240:rate=24',
+                        '-i',str(ROOT/'tests/fixtures/jfk.flac'),'-t','6','-c:v','libx264','-c:a','aac',str(video)],check=True)
+        page.set_input_files('#video-file',video)
+        page.check('#upload-form [name=rights_confirmed]')
+        page.select_option('#upload-form [name=rights_basis]','public_domain')
+        page.fill('#upload-form [name=rights_scope]','Local automated testing only')
+        page.fill('#upload-form [name=evidence_url]','https://github.com/openai/whisper/tree/main/tests')
+        page.click('#upload-form button')
+        page.click('#review-upload')
+        page.once('dialog',lambda d:d.accept())
+        with page.expect_response(lambda r:r.url.endswith('/decide') and r.status==200):
+            page.click('[data-permission-decision="approved"]')
+        page.goto(URL+'/operations')
+        expect(page.locator('#tasks-list')).to_contain_text('render clip',timeout=90000)
+        expect(page.locator('#team-action')).to_have_text('Review drafts',timeout=90000)
+        page.click('#team-action')
+        expect(page.locator('[data-approve]')).to_be_enabled()
+        preview=page.locator('#clips-list video')
+        expect(preview).to_be_visible()
+        assert page.request.get(preview.evaluate('v=>v.src')).status==200
+        page.click('[data-copy]')
+        expect(page.locator('#copy-editor')).to_be_visible()
+        page.click('#copy-cancel')
+        assert not page.locator('#copy-editor').is_visible()
+        print('Upload, approval, automatic queue after reload, draft and copy editor passed')
 
 
 if __name__ == "__main__":

@@ -46,3 +46,30 @@ prepared .venv and readable .models, and root-only /etc/clipit-worker.env
 containing OPS_WORKER_TOKEN and CLIPIT_STORAGE_HOSTS. Use the permanent
 Foundable domain for the worker. A preview-only deployment will need a
 reviewed change to HOST before running against it. No Render dependency.
+
+## Employees HQ
+
+The source branch is `clipit/foundable-worker-v1`. The local dashboard now
+includes `/hq`. In the Foundable preview, preserve the existing owner guard
+and implement these changes against its hosted storage.
+
+- Read worker activity from authenticated worker check-ins and leases. Mark
+  an expired worker offline. Local thread supervision in supervisor.py only
+  applies to the Python service. Never infer a worker is online from HTTP 200.
+- Persist the owner's auto edit setting. When enabled, explicit approval
+  of a standalone source queues editing once. Pause affects future approvals.
+  Preserve campaign checks and all publishing controls.
+- Show live progress, errors, next actions and completed drafts. Keep manual
+  tasks separate. Only a manual task can be marked done by its owner.
+- Add optional task_id to the ledger. Keep USD cents as integers. Deduplicate
+  verified transactions by kind and nonempty reference. Count verified actual
+  revenue less costs and fees. Display verified paid payouts separately.
+  Never treat a job, checkout click, expected campaign payment or test record
+  as money received. This version records owner evidence manually. It does
+  not connect to Whop balances or initiate transfers.
+- Test in an isolated preview. Return the authenticated HQ review link and
+  the worker health URL. Leave the public checkout and landing page intact.
+
+Run `sh scripts/verify-hq.sh` on the Python host with Whisper tiny cached,
+FFmpeg, Chromium, Playwright, Node and the test dependencies installed.
+The script creates temporary test databases. Test payment entries are synthetic.

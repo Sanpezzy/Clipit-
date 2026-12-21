@@ -267,7 +267,7 @@ originalsForm.onsubmit = async event => {
 };
 const val = (form, key) => new FormData(form).get(key);
 function setPage(name) {
-  const known = ['command','discover','clips','distribution','profit','operations'];
+  const known = ['command','discover','clips','distribution','profit','operations','hq'];
   if (!known.includes(name)) name='command';
   $$('.page').forEach(el => el.classList.toggle('active', el.id === `page-${name}`));
   $$('.nav-link').forEach(el => {
@@ -276,7 +276,7 @@ function setPage(name) {
     if (active) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');
   });
-  $('#page-label').textContent = ({command:'Command center',discover:'Discover',clips:'Clips',distribution:'Distribution',profit:'Profit',operations:'Operations'})[name];
+  $('#page-label').textContent = ({command:'Command center',discover:'Discover',clips:'Clips',distribution:'Distribution',profit:'Profit',operations:'Operations',hq:'Employees HQ'})[name];
   if (name === 'discover' && state.loaded && $('#auth-gate').hidden) loadFootage();
   if (location.hash !== `#${name}`) history.replaceState(null,'',`#${name}`);
   window.scrollTo(0,0);
@@ -410,9 +410,91 @@ function renderYouTubeConnection(connection) {
   if (connection.checked_at) parts.push(`Last checked ${date(connection.checked_at)}`);
   $('#youtube-connection').textContent = parts.join(' · ');
 }
+const videoJobs = new Set(['detect_moments','transcribe_asset','render_clip','animate_episode']);
+$('#hq-manual').onclick=()=>$('#add-task').click();
+$('#hq-policy').onclick=event=>busyAction(event.currentTarget,'Saving…',async()=>{
+  try {
+    const next=!state.autoEdit;
+    await api('/api/hq/policy',json({auto_edit:next}));
+    await refresh();
+    toast(next?'New standalone approvals will start editing.':'Auto edit paused for future approvals.');
+  } catch(error) { toast(error.message,true); }
+}).finally(()=>updatePolicyButton());
+function updatePolicyButton(){
+  const b=$('#hq-policy');
+  b.textContent=state.autoEdit?'Auto edit on · Pause':'Enable auto edit';
+  b.setAttribute('aria-pressed',String(!!state.autoEdit));
+  b.disabled=typeof state.autoEdit!=='boolean';
+}
+function renderHQ(summary) {
+  state.autoEdit=summary.auto_edit;
+  updatePolicyButton();
+  $('#hq-status').textContent=$('#team-status').textContent;
+  $('#hq-workers').innerHTML=$('#team-workers').innerHTML;
+  $('#hq-activity').textContent=$('#team-job').textContent;
+  $('#hq-finance').innerHTML=[['Revenue',summary.revenue_cents],['Costs & fees',summary.expenses_cents+summary.fees_cents],
+    ['Payouts received',summary.payouts_cents],['Net profit',summary.profit_cents]].map(([name,value])=>
+    `<div>${name}<strong>${money(value)}</strong></div>`).join('');
+  const select=$('#ledger-job');
+  const current=select.value;
+  const label=t=>t.kind.replaceAll('_',' ')+' · '+(t.payload?.series?.title||t.payload?.asset_id||date(t.created_at))+' · '+t.id.slice(0,8);
+  const history=state.tasks.map(t=>{
+    const totals=summary.jobs?.[t.id];
+    const detail=totals?`Profit ${money(totals.profit)} · Received ${money(totals.payout)}`:'No verified transactions';
+    return `<article class="record-row"><div class="record-main"><h3>${esc(label(t))}</h3><p>${esc(t.status)} · ${detail}</p>
+      ${t.error?`<p>${esc(t.error)}</p>`:''}</div><button class="button secondary small" data-job-entry="${esc(t.id)}">Record transaction</button></article>`;
+  }).join('')||'<p class="empty-state">No jobs yet. Add footage or assign a manual task.</p>';
+  const box=$('#hq-history');
+  if (box.renderedHistory===history) return;
+  box.renderedHistory=history;
+  box.innerHTML=history;
+  select.replaceChildren(new Option('No linked job',''),...state.tasks.map(t=>new Option(label(t),t.id)));
+  if (state.tasks.some(t=>t.id===current)) select.value=current;
+  $$('[data-job-entry]').forEach(b=>b.onclick=()=>{
+    select.value=b.dataset.jobEntry;
+    openPanel('profit','#ledger-panel');
+    $('#ledger-form [name=amount_cents]').focus();
+  });
+}
+
+function renderTeam(summary) {
+  const team=summary.supervisor;
+  const pending=state.tasks.filter(t=>videoJobs.has(t.kind) && ['running','queued'].includes(t.status));
+  const running=pending.find(t=>t.status==='running');
+  $('#team-status').textContent=team?.monitoring?'Monitoring workers':'Supervisor unavailable';
+  $('#team-profit').textContent=money(summary.profit_cents)+' verified profit';
+  $('#team-workers').innerHTML=(team?.workers||[]).map(w=>
+    `<div class="health-row"><span>${esc(w.name)}</span><b class="${w.running?'state-good':'state-warn'}">${w.running?'Running':'Restart pending'}${w.restarts?' · '+w.restarts+' retries':''}</b></div>`).join('');
+  $('#team-job').textContent=running?'Working on '+running.kind.replaceAll('_',' ')+' · '+(pending.length-1)+' waiting':
+    pending.length?pending.length+' jobs waiting':'No active video jobs';
+  const choices=[
+    [state.clips.some(c=>c.status==='needs_review'),'Review drafts','clips','#clips-list'],
+    [state.permissions.some(p=>p.status==='pending'),'Review rights','operations','#permissions-list'],
+    [state.clips.some(c=>c.status==='approved'),'Plan delivery','distribution','#distribution-request-form'],
+    [pending.length,'Follow queue','operations','#tasks-list'],
+    [true,'Add footage','clips','#upload-form']
+  ];
+  const [,label,route,panel]=choices.find(c=>c[0]);
+  $('#team-action').disabled=false;
+  $('#team-action').textContent=label;
+  $('#team-action').onclick=()=>openPanel(route,panel);
+  renderHQ(summary);
+}
+
+function renderTasks() {
+
+  $('#tasks-list').innerHTML=state.tasks.map(t=>`<div class="record-row"><div class="record-main"><h3>${esc(t.kind.replaceAll('_',' '))}${t.payload?.series ? ' · '+esc(t.payload.series.title)+' · Part '+esc(t.payload.series.number) : ''}</h3><p>${esc(t.status)} · ${date(t.created_at)}${t.error?` · ${esc(t.error)}`:''}${t.result?.moments?` · ${t.result.moment_count??t.result.moments.length} candidate moments`:''}${Number.isInteger(t.result?.segment_count)?` · ${t.result.segment_count} speech segments`:''}</p></div><span class="tag ${['queued','running'].includes(t.status)?'orange':t.status==='completed'?'green':''}">${videoJobs.has(t.kind)?'VIDEO QUEUE':'MANUAL'}</span>${!videoJobs.has(t.kind)&&t.status==='queued'?`<button class="button secondary small" data-finish-task="${esc(t.id)}">Mark done</button>`:''}</div>`).join('');
+  $$('[data-finish-task]').forEach(button=>button.onclick=()=>busyAction(button,'Saving…',async()=>{
+    try {
+      await api('/api/tasks/'+encodeURIComponent(button.dataset.finishTask)+'/complete',json({}));
+      await refresh();
+      toast('Task completed.');
+    } catch(error) { toast(error.message,true); }
+  }));
+}
 function renderOps() {
-  $('#tasks-list').innerHTML=state.tasks.map(t=>`<div class="record-row"><div class="record-main"><h3>${esc(t.kind.replaceAll('_',' '))}${t.payload?.series ? ' · '+esc(t.payload.series.title)+' · Part '+esc(t.payload.series.number) : ''}</h3><p>${esc(t.status)} · ${date(t.created_at)}${t.error?` · ${esc(t.error)}`:''}${t.result?.moments?` · ${t.result.moments.length} candidate moments`:''}${Number.isInteger(t.result?.segment_count)?` · ${t.result.segment_count} speech segments`:''}</p></div><span class="tag ${['queued','running'].includes(t.status)?'orange':t.status==='completed'?'green':''}">${['detect_moments','transcribe_asset','render_clip','animate_episode'].includes(t.kind)?'VIDEO QUEUE':'MANUAL'}</span></div>`).join('');
-  $('#permissions-list').innerHTML=state.permissions.length?state.permissions.map(p=>`<div class="record-row"><div class="record-main"><h3>${esc(p.source_name||p.asset_id||'Rights request')}${p.source_id&&p.asset_id?` → ${esc(p.asset_id)}`:''} <span class="tag ${p.effective_status==='pending'?'orange':p.effective_status==='approved'?'green':''}">${esc(p.effective_status||p.status)}</span></h3><p>${esc(p.rights_basis.replaceAll('_',' '))} · ${esc(p.scope)}${p.expires_at?` · Expires ${date(p.expires_at)}`:''}${p.evidence_url?` · <a href="${esc(p.evidence_url)}" target="_blank" rel="noreferrer">Evidence</a>`:' · Evidence required'}</p>${p.status==='pending'?`<div class="permission-edit"><input data-permission-scope="${esc(p.id)}" value="${esc(p.scope)}" aria-label="Permission scope" placeholder="Scope of permission"><input data-permission-evidence="${esc(p.id)}" value="${esc(p.evidence_url)}" type="url" aria-label="Permission evidence URL" placeholder="https:// evidence URL"><input data-permission-expiry="${esc(p.id)}" value="${p.expires_at?new Date(p.expires_at).toISOString().slice(0,16):''}" type="datetime-local" aria-label="Permission expiry"><button class="button secondary small" data-save-permission="${esc(p.id)}">Save evidence</button><button class="button secondary small" data-permission-decision="rejected" data-id="${esc(p.id)}">Reject</button><button class="button primary small" data-permission-decision="approved" data-id="${esc(p.id)}" ${!p.evidence_url||!p.scope?'disabled':''}>Approve rights</button>${p.asset_id&&!p.source_id?`<button class="button primary small" data-auto-cut="${esc(p.id)}" ${!p.evidence_url||!p.scope?'disabled':''}>Approve + auto cut</button>`:''}</div>`:''}</div></div>`).join(''):'<div class="empty-state">No permission requests. Uploads remain unavailable for clipping until rights are approved.</div>';
+  renderTasks();
+  $('#permissions-list').innerHTML=state.permissions.length?state.permissions.map(p=>`<div class="record-row"><div class="record-main"><h3>${esc(p.source_name||p.asset_id||'Rights request')}${p.source_id&&p.asset_id?` → ${esc(p.asset_id)}`:''} <span class="tag ${p.effective_status==='pending'?'orange':p.effective_status==='approved'?'green':''}">${esc(p.effective_status||p.status)}</span></h3><p>${esc(p.rights_basis.replaceAll('_',' '))} · ${esc(p.scope)}${p.expires_at?` · Expires ${date(p.expires_at)}`:''}${p.evidence_url?` · <a href="${esc(p.evidence_url)}" target="_blank" rel="noreferrer">Evidence</a>`:' · Evidence required'}</p>${p.status==='pending'?`<div class="permission-edit"><input data-permission-scope="${esc(p.id)}" value="${esc(p.scope)}" aria-label="Permission scope" placeholder="Scope of permission"><input data-permission-evidence="${esc(p.id)}" value="${esc(p.evidence_url)}" type="url" aria-label="Permission evidence URL" placeholder="https:// evidence URL"><input data-permission-expiry="${esc(p.id)}" value="${p.expires_at?new Date(p.expires_at).toISOString().slice(0,16):''}" type="datetime-local" aria-label="Permission expiry"><button class="button secondary small" data-save-permission="${esc(p.id)}">Save evidence</button><button class="button secondary small" data-permission-decision="rejected" data-id="${esc(p.id)}">Reject</button><button class="button primary small" data-permission-decision="approved" data-id="${esc(p.id)}" ${!p.evidence_url||!p.scope?'disabled':''}>${state.autoEdit&&p.asset_id&&!p.source_id?'Approve + auto cut':'Approve rights'}</button>${!state.autoEdit&&p.asset_id&&!p.source_id?`<button class="button primary small" data-auto-cut="${esc(p.id)}" ${!p.evidence_url||!p.scope?'disabled':''}>Approve + auto cut</button>`:''}</div>`:''}</div></div>`).join(''):'<div class="empty-state">No permission requests. Uploads remain unavailable for clipping until rights are approved.</div>';
   renderSourcePermissionsList($('#ops-source-permissions'));
   const renewals=state.permissions.filter(p=>['expired','rejected'].includes(p.effective_status||p.status));
   if(renewals.length) $('#permissions-list').insertAdjacentHTML('beforeend',renewals.map(p=>`<div class="record-row"><div class="record-main"><p>${esc(p.source_name||p.asset_id)} · permission ${esc(p.effective_status||p.status)}</p><button class="button secondary small" data-renew-permission="${esc(p.id)}">Request renewed permission</button></div></div>`).join(''));
@@ -460,7 +542,7 @@ async function refresh(event) {
     ]);
     if (version!==refreshVersion) return;
     const selected = $$('#clip-source,#clip-campaign,#campaign-source,#source-permission-source,#campaign-rights-source,#campaign-rights-asset,#ledger-campaign,#submission-clip').map(el=>[el,el.value]);
-    Object.assign(state,{sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,sourcePermissions,discoveries,distributionRequests,targets}); renderMetrics(summary); renderDiscover(); renderClips(); renderDistributionRequests(); renderLedger(); renderOps(); renderYouTubeConnection(youtubeConnection); renderActivity();
+    Object.assign(state,{sources,campaigns,clips,ledger,tasks,approvals,uploads,submissions,reconciliations,adapters,permissions,sourcePermissions,discoveries,distributionRequests,targets}); renderMetrics(summary); renderTeam(summary); renderDiscover(); renderClips(); renderDistributionRequests(); renderLedger(); renderOps(); renderYouTubeConnection(youtubeConnection); renderActivity();
     updateQueue();
     for (const [select,value] of selected) {
       if ([...select.options].some(o=>o.value===value && !o.disabled)) select.value=value;
@@ -479,6 +561,7 @@ async function refresh(event) {
     $('#health-ffmpeg').textContent=`${health.ffmpeg?'● Installed':'○ Unavailable'}${media?.operational?' · operational':''}`; $('#health-ffmpeg').className=media?.operational?'state-good':health.ffmpeg?'state-warn':'state-muted';
     $('#health-ffprobe').textContent=`${health.ffprobe?'● Installed':'○ Unavailable'}${media?.operational?' · operational':''}`; $('#health-ffprobe').className=media?.operational?'state-good':health.ffprobe?'state-warn':'state-muted';
     const captions=caps.automatic_captions; $('#health-captions').textContent=`${captions?.state||'unavailable'}`; $('#health-captions').className=captions?.state==='operational'?'state-good':captions?.state==='ready'?'state-warn':'state-muted';
+    $('#delivery-status').textContent=caps.publishing?.state==='configured'?'Approval required':'Unavailable';
     $('#health-publishing').textContent=`${caps.publishing?.state||'unavailable'}`;
     $('#health-background').textContent=`${caps.background_processing?.state||'unavailable'}`;
   } catch (e) {
@@ -580,6 +663,8 @@ async function savePermissionEvidence(id) {
   catch(error) { toast(error.message,true); }
 }
 async function decidePermission(id,decision,auto=false) {
+  const item=state.permissions.find(p=>p.id===id);
+  if (state.autoEdit && item?.asset_id && !item.source_id) auto=true;
   const message=auto ? 'Approve the recorded rights and start editing? Link imports may produce multiple cuts. Animations keep their full length. Captions require Whisper. Nothing will be posted.' : 'Approve this documented permission for the recorded scope?';
   if(decision==='approved'&&!confirm(message)) return;
   try {
@@ -800,7 +885,7 @@ $('#distribution-request-form').addEventListener('submit', async event => {
 });
 $('#submission-clip').addEventListener('change',e=>{const clip=state.clips.find(row=>row.id===e.target.value);const campaign=state.campaigns.find(row=>row.id===clip?.campaign_id);if(campaign)$('#submission-form [name="platform"]').value=campaign.platform||'';});
 $('#submission-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/submissions',fd=>{const clip=state.clips.find(row=>row.id===fd.get('clip_id'));const campaign_id=clip?.campaign_id||null;return {clip_id:fd.get('clip_id'),campaign_id,platform:fd.get('platform'),status:fd.get('status'),evidence_url:fd.get('evidence_url'),confirmed:fd.has('confirmed'),conditions_confirmed:fd.has('conditions_confirmed'),views_count:fd.get('views_count')===''?null:Number(fd.get('views_count')),views_evidence_url:fd.get('views_evidence_url'),confirmation_note:fd.get('confirmation_note')};});});
-$('#ledger-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/ledger',fd=>({kind:fd.get('kind'),amount_cents:fd.get('amount_cents')===''?null:Number(fd.get('amount_cents')),record_type:fd.get('record_type'),verification:fd.get('verification'),status:fd.get('status'),evidence_url:fd.get('evidence_url'),campaign_id:fd.get('campaign_id')||null,reference:fd.get('reference'),occurred_at:fd.get('occurred_at')?new Date(fd.get('occurred_at')).toISOString():undefined,notes:fd.get('notes')}));});
+$('#ledger-form').addEventListener('submit',e=>{e.preventDefault();postForm(e.currentTarget,'/api/ledger',fd=>({kind:fd.get('kind'),amount_cents:fd.get('amount_cents')===''?null:Number(fd.get('amount_cents')),record_type:fd.get('record_type'),verification:fd.get('verification'),status:fd.get('status'),evidence_url:fd.get('evidence_url'),campaign_id:fd.get('campaign_id')||null,task_id:fd.get('task_id')||null,reference:fd.get('reference'),occurred_at:fd.get('occurred_at')?new Date(fd.get('occurred_at')).toISOString():undefined,notes:fd.get('notes')}));});
 $('#ledger-form [name="verification"]').addEventListener('change',e=>{$('#ledger-form [name="evidence_url"]').required=e.target.value==='verified';});
 $('#ledger-form').addEventListener('reset',()=>setTimeout(()=>{$('#ledger-form [name="evidence_url"]').required=$('#ledger-form [name="verification"]').value==='verified';},0));
 $$('[data-open-ledger]').forEach(b=>b.addEventListener('click',()=>{$('#ledger-panel').scrollIntoView({behavior:'smooth'});$('#ledger-form input[name="amount_cents"]').focus();}));
@@ -955,3 +1040,40 @@ function renderSeasons() {
     panel.append(form);
   }
 }
+
+
+// Keep the queue live after a reload without replacing editable permissions.
+async function followQueue() {
+  const version=refreshVersion;
+  try {
+    if (!state.loaded || document.hidden || !$('#auth-gate').hidden || $('#refresh').disabled) return;
+    const active=state.tasks.filter(t=>videoJobs.has(t.kind)&&['queued','running'].includes(t.status));
+    if (!active.length && !$('#page-operations.active,#page-hq.active')) return;
+    const [tasks,summary]=await Promise.all([api('/api/tasks'),api('/api/summary')]);
+    if (version!==refreshVersion) return;
+    const changed=active.some(old=>tasks.some(t=>t.id===old.id && t.status!==old.status && !['queued','running'].includes(t.status)));
+    if (changed) {
+      const [clips,uploads]=await Promise.all([api('/api/clips'),api('/api/uploads')]);
+      if (version!==refreshVersion) return;
+      state.clips=clips;
+      state.uploads=uploads;
+      const selected=$$('#clip-source,#submission-clip').map(el=>[el,el.value]);
+      renderClips();
+      for(const [el,value] of selected) if([...el.options].some(o=>o.value===value&&!o.disabled)) el.value=value;
+      renderSeasons();
+      updateQueue();
+    }
+    if (JSON.stringify(tasks)!==JSON.stringify(state.tasks)) {
+      state.tasks=tasks;
+      renderTasks();
+      updatePrerequisites();
+    }
+    renderTeam(summary);
+    renderMetrics(summary);
+  } catch(error) {
+    if(version===refreshVersion) $('#hq-status').textContent=$('#team-status').textContent='Queue check failed. Retrying automatically.';
+  } finally {
+    setTimeout(followQueue,5000);
+  }
+}
+setTimeout(followQueue,5000);
