@@ -8,6 +8,12 @@ CLIPIT — AI-powered content discovery, clipping, distribution, and revenue man
 
 CLIPIT LIVE is a local-first operations application. It stores records in SQLite and uploaded media under `data/`. Its server uses the Python standard library, and free local FFmpeg/FFprobe binaries provide video processing. Local editing is free. Optional public delivery through Upload-Post can incur provider fees.
 
+### Hosted dashboard
+
+Deploy the repository root as one persistent Python 3.12 web service. Use the Procfile or set the start command to `sh scripts/hosted.sh`. The host supplies `PORT`. Set `CLIPIT_AUTH_TOKEN` as a private server secret generated with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. Keep it out of browser code and logs. Use HTTPS and set `CLIPIT_DATA_DIR` to a writable persistent volume. Run one instance for SQLite and background jobs. Video jobs also need FFmpeg, FFprobe and the relevant dependencies below.
+
+Route the entire origin to that process, including /api/ and /media/. A static web/ deployment alone cannot run CLIPIT. Check /api/health/startup for CLIPIT LIVE and ok=true, then /api/auth/status for required=true. A 404 or HTML response indicates the request did not reach the expected API handler. Check the host's service logs and routing before publishing.
+
 ### Run locally
 
 Requirements: Python 3.10–3.12. Video processing uses local `ffmpeg` and `ffprobe` executables. When system packages are unavailable, the no-root `static-ffmpeg` bundle can provide them:

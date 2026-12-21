@@ -26,6 +26,10 @@ async function api(path, options = {}) {
     throw new Error(error.name==='TimeoutError'?'The server took too long to respond.':'Could not reach CLIPIT. Check your connection.');
   }
   const type = response.headers.get('content-type') || '';
+  if (path === '/api/auth/status' && (response.status === 404 || (response.ok && !type.includes('json')))) {
+    const reason = response.status === 404 ? '404' : 'expected JSON';
+    throw new Error(`CLIPIT cannot reach /api/auth/status (${reason}). Start the Python server from the project root with sh scripts/hosted.sh and route /api/ to it. Then try again.`);
+  }
   const data = type.includes('json') ? await response.json().catch(()=>{throw new Error('The server sent an unreadable response. Refresh to check your changes.');}) : await response.text();
   if (response.status === 401 && path!=='/api/auth/session') {
     signInGate(true);
@@ -798,6 +802,9 @@ async function initialize() {
   try {
     workspaceNotice('Checking workspace access…');
     const session=await api('/api/auth/status');
+    if (typeof session?.required !== 'boolean' || typeof session?.authenticated !== 'boolean') {
+      throw new Error('Unexpected reply from /api/auth/status. Check that the host routes /api/ to the CLIPIT Python server.');
+    }
     $('#logout').hidden=!session.required;
     signInGate(session.required&&!session.authenticated);
     if(session.required&&!session.authenticated){workspaceNotice();$('#health-pill').innerHTML='<i style="background:#e2aa54"></i> Sign in required';return;}
