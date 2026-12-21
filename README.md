@@ -51,7 +51,7 @@ python3 -m unittest discover -s tests -v
 
 ### Current capabilities
 
-- Record sources and campaigns, including a GTA 6 campaign idea. Feed discovery only runs for HTTPS RSS/Atom sources explicitly added by the operator; no sources are preloaded.
+- Record sources and campaigns. No feeds are preloaded.
 - Public metadata discovery polls up to 20 explicitly configured HTTPS RSS/Atom feeds every 30 minutes. YouTube channel RSS feeds and gaming podcast feeds can be added as RSS sources. Items are deduplicated and stored with title, URL, summary, publication date, and source provenance. Discovery fetches metadata only, rejects non-public feed hosts and unsafe redirects, caps responses at 2 MB, and never follows media enclosures. New items always require rights review; discovery never creates permission or processing records. Twitch, Kick, and YouTube account/search APIs are not connected and require a separately authorized integration.
 - Upload MP4, MOV, MKV, WebM, and M4V media up to 500 MB. The server stores uploads locally and checks extension, file signature, decodability, and video stream presence. It extracts and persists duration, dimensions, codecs, frame rate, container, byte size, and bitrate with FFprobe.
 - Uploads and source permission requests now create persistent rights records. Human approval requires a documented scope and HTTPS evidence link; expired or unapproved upload rights block moment analysis, clip creation, rendering, and approval. The evidence itself remains user supplied and is not independently validated with the rights holder.
