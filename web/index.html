@@ -2,72 +2,245 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#10120f"><title>CLIPIT LIVE — Creator operations</title>
-  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/activity.css"><script src="/app.js" defer></script>
+  <meta name="theme-color" content="#101114"><title>CLIPIT LIVE — Creator operations</title>
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/activity.css"><link rel="stylesheet" href="/studio.css"><script src="/studio.js" defer></script><link rel="stylesheet" href="/states.css"><script src="/states.js" defer></script><script src="/app.js" defer></script><script src="/library.js" defer></script><script src="/learning.js" defer></script><script src="/research.js" defer></script>
 </head>
 <body>
+  <a class="skip-content" href="#workspace">Skip to current page</a>
   <aside class="sidebar">
     <a class="brand" href="#command"><span class="brand-mark">C</span><span>CLIPIT <small>LIVE</small></span></a>
     <div class="workspace-label">WORKSPACE <span class="local-dot"></span> LOCAL</div>
     <nav aria-label="Main navigation">
-      <a class="nav-link active" href="#command" data-page="command"><span>◫</span> Command center</a>
-      <a class="nav-link" href="#discover" data-page="discover"><span>⌕</span> Discover</a>
-      <a class="nav-link" href="#clips" data-page="clips"><span>▣</span> Clips</a>
-      <a class="nav-link" href="#distribution" data-page="distribution"><span>↗</span> Distribution</a>
-      <a class="nav-link" href="#profit" data-page="profit"><span>＄</span> Profit</a>
-      <a class="nav-link" href="#operations" data-page="operations"><span>⌘</span> Operations</a>
+      <a class="nav-link active" href="#command" data-page="command" data-short="Home"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg></span> Command center</a>
+      <a class="nav-link" href="#discover" data-page="discover" data-short="Discover"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M16 16l6 6"/></svg></span> Discover</a>
+      <a class="nav-link" href="#clips" data-page="clips" data-short="Clips"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v16H3z M10 9l5 3-5 3z"/></svg></span> Clips</a>
+      <a class="nav-link" href="#distribution" data-page="distribution" data-short="Share"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M2 10L22 2l-8 20-4-8z M10 14L22 2"/></svg></span> Distribution</a>
+      <a class="nav-link" href="#profit" data-page="profit" data-short="Profit"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 20h18 M5 16v-4 M12 16V7 M19 16V3"/></svg></span> Profit</a>
+      <a class="nav-link" href="#operations" data-page="operations" data-short="Ops"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6h4m4 0h10M3 18h10m4 0h4 M7 3h4v6H7z M13 15h4v6h-4z"/></svg></span> Operations</a>
     </nav>
-    <div class="side-bottom"><div class="avatar">H</div><div><b>Workspace owner</b><small>Local development</small></div><span class="muted">•••</span></div>
+    <div class="side-bottom"><div class="avatar">H</div><div><b>Workspace owner</b><small>Local development</small></div></div>
   </aside>
 
-  <main class="main">
+  <main class="main" id="workspace">
     <header class="topbar"><div class="breadcrumb">CLIPIT LIVE <span>/</span> <b id="page-label">Command center</b></div><div class="top-actions"><span id="health-pill" class="pill"><i></i> Checking system</span><button class="button secondary small" id="logout" hidden>Log out</button><button class="icon-button" id="refresh" aria-label="Refresh">⟳</button></div></header>
+    <div class="workspace-notice" id="workspace-notice">
+      <span id="workspace-message" role="status">Loading workspace…</span>
+      <button class="button secondary small" type="button" id="retry-workspace" hidden>Try again</button>
+    </div>
     <section class="page active" id="page-command">
-      <div class="page-heading"><div><p class="eyebrow">MONDAY, DECEMBER 14 <span class="live-tag">● LOCAL SESSION</span></p><h1>Command center</h1><p class="subhead">Your clipping operation, in one place.</p></div><button class="button primary" data-jump="discover">＋ Add opportunity</button></div>
-      <div class="alert info"><span class="alert-icon">i</span><div><b>Local development mode</b><p>No always-on services or platform integrations are connected. Activity and financials reflect records you enter here.</p></div><span class="muted">×</span></div>
+      <div class="page-heading"><h1>Command center</h1><p class="eyebrow"></p></div>
+      <section class="studio" aria-label="Clip production">
+        <canvas aria-hidden="true" id="signal"></canvas>
+        <div class="studio-copy">
+          <div class="kicker">CLIPIT &nbsp; / &nbsp; STUDIO</div>
+          <h2>Long video.<br><em>Short cuts.</em></h2>
+          <p>Approve a video to find highlights and create a vertical draft. Review the cut, then plan delivery across four channels.</p>
+          <div class="studio-actions">
+            <button class="button primary" id="start-video">↑ &nbsp; Upload video</button>
+            <button class="button secondary" id="start-original">＋ Create original</button>
+            <button class="button secondary" data-jump="discover">Discover sources <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13L13 3M3 3H13V13"/></svg></button>
+          </div>
+        </div>
+      </section>
+      <div class="section-row"><h2>Production queue</h2><button class="text-button" data-jump="operations">All tasks <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13L13 3M3 3H13V13"/></svg></button></div>
+      <div class="workflow" aria-label="Production queue">
+        <button data-stage="rights"><span>01 / RIGHTS</span><b>—</b><small>Awaiting review</small><i><svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13L13 3M3 3H13V13"/></svg></i></button>
+        <button data-stage="analysis"><span>02 / ANALYSIS</span><b>—</b><small>Approved videos</small><i><svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13L13 3M3 3H13V13"/></svg></i></button>
+        <button data-stage="review"><span>03 / PREVIEW</span><b>—</b><small>Ready for review</small><i><svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13L13 3M3 3H13V13"/></svg></i></button>
+        <button data-stage="delivery"><span>04 / DELIVERY</span><b>—</b><small>Approved clips</small><i><svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13L13 3M3 3H13V13"/></svg></i></button>
+      </div>
+      <div class="section-row"><h2>Workspace totals</h2><button class="text-button" data-jump="profit">View profit <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13L13 3M3 3H13V13"/></svg></button></div>
       <div class="metrics">
-        <article class="metric"><div class="metric-top"><span>Verified revenue</span><span class="metric-symbol green">↗</span></div><strong id="m-revenue">$0.00</strong><small>Actual records with evidence</small><div class="spark greenline"></div></article>
-        <article class="metric"><div class="metric-top"><span>Recorded costs</span><span class="metric-symbol orange">↘</span></div><strong id="m-costs">$0.00</strong><small>Expenses + fees recorded</small><div class="spark orangeline"></div></article>
-        <article class="metric"><div class="metric-top"><span>Net profit</span><span class="metric-symbol">＝</span></div><strong id="m-profit">$0.00</strong><small>Revenue − expenses − fees</small><div class="spark grayline"></div></article>
-        <article class="metric"><div class="metric-top"><span>Clips in workflow</span><span class="metric-symbol">▣</span></div><strong id="m-clips">0</strong><small>Created locally</small><div class="spark blueline"></div></article>
+        <article class="metric"><div class="metric-top"><span>Verified revenue</span><span class="metric-symbol green"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 19L19 5M6 5h13v13"/></svg></span></div><strong id="m-revenue">—</strong><small>Actual records with evidence</small></article>
+        <article class="metric"><div class="metric-top"><span>Recorded costs</span><span class="metric-symbol orange"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 5l14 14M6 19h13V6"/></svg></span></div><strong id="m-costs">—</strong><small>Expenses + fees recorded</small></article>
+        <article class="metric"><div class="metric-top"><span>Net profit</span><span class="metric-symbol"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 9h16M4 15h16"/></svg></span></div><strong id="m-profit">—</strong><small>Revenue − expenses − fees</small></article>
+        <article class="metric"><div class="metric-top"><span>Clips in workflow</span><span class="metric-symbol"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v16H3z M10 9l5 3-5 3z"/></svg></span></div><strong id="m-clips">—</strong><small>Created locally</small></article>
       </div>
       <div class="content-grid">
-        <article class="panel activity-panel"><div class="panel-head"><div><h2>Recent activity</h2><p>Updates from your local workspace</p></div><button class="text-button" data-jump="operations">View operations →</button></div><div id="activity-list" class="activity-list"><div class="empty-state"><span class="empty-icon">◷</span><b>No activity yet</b><p>Add an authorized source or upload a video to get started.</p><button class="button secondary" data-jump="discover">Explore opportunities</button></div></div></article>
+        <article class="panel activity-panel"><div class="panel-head"><div><h2>Recent activity</h2><p>Updates from your local workspace</p></div><button class="text-button" data-jump="operations">View operations →</button></div><div id="activity-list" class="activity-list"></div></article>
         <article class="panel health-panel"><div class="panel-head"><div><h2>System health</h2><p>Local capabilities and connection state</p></div><span class="status-dot"></span></div><div class="health-row"><span>Application</span><b id="health-app" class="state-warn">Checking…</b></div><div class="health-row"><span>Persistent storage</span><b id="health-storage" class="state-warn">Checking…</b></div><div class="health-row"><span>Video rendering</span><b id="health-ffmpeg" class="state-warn">Checking…</b></div><div class="health-row"><span>Media probing</span><b id="health-ffprobe" class="state-warn">Checking…</b></div><div class="health-row"><span>Automatic captions</span><b id="health-captions" class="state-muted">Checking…</b></div><div class="health-row"><span>Publishing integrations</span><b id="health-publishing" class="state-muted">Checking…</b></div><div class="health-row"><span>Background processing</span><b id="health-background" class="state-muted">Checking…</b></div><div class="health-footer">Installed tools are not marked operational until functionally tested.</div></article>
       </div>
-      <div class="section-row"><div><h2>Workflow overview</h2><p>Move an opportunity from discovery to a verified outcome.</p></div></div>
-      <div class="workflow"><button data-jump="discover"><span>01</span><b>Discover</b><small>Sources & campaigns</small><i>→</i></button><button data-jump="clips"><span>02</span><b>Create clips</b><small>Upload & review</small><i>→</i></button><button data-jump="distribution"><span>03</span><b>Distribute</b><small>Prepare & track</small><i>→</i></button><button data-jump="profit"><span>04</span><b>Reconcile</b><small>Earnings & payouts</small><i>✓</i></button></div>
     </section>
 
     <section class="page" id="page-discover"><div class="page-heading"><div><p class="eyebrow">OPPORTUNITY PIPELINE</p><h1>Discover</h1><p class="subhead">Track sources and campaigns you have verified or are authorized to use.</p></div><button class="button primary" id="add-campaign-shortcut">＋ New campaign</button></div>
+      <details class="panel" id="research">
+        <summary class="button secondary">Topic research · OpenSEO</summary>
+        <p>Find popular posts, new tech projects by stars, and recurring keywords in your clips. New auto cuts use matching phrases from the transcript. Only OpenSEO supplies search volume.</p>
+        <div class="form-grid">
+          <label>Filter results<input type="search" id="research-query" placeholder="Search topics"></label>
+          <label>Source<select id="research-source"><option value="">All sources</option></select></label>
+          <button type="button" class="button secondary" id="research-refresh">Refresh feeds</button>
+          <details><summary>Feed status</summary><p id="research-health"></p><p>Refresh checks are limited to once every five minutes per feed. OpenSEO account sync requires a host key and project ID.</p></details>
+          <label>OpenSEO saved keywords CSV<input type="file" accept=".csv,text/csv" id="research-file"></label>
+          <button type="button" id="research-import" class="button secondary">Replace imported list</button>
+        </div>
+        <p role="status" id="research-status"></p><div id="research-items" class="record-grid"></div>
+      </details>
+      <details class="panel" id="media-library">
+        <summary class="button secondary">Find footage, sounds and trends</summary>
+        <form id="media-search" class="form-grid">
+          <label>Source<select id="media-provider" required></select></label>
+          <label>Search or filter<input id="media-query" maxlength="90" placeholder="Ocean, thunder, space…"></label>
+          <p class="span-2" id="provider-note"></p>
+          <button type="submit" class="button primary" disabled>Search</button>
+          <button type="button" id="refresh-library" class="button secondary">Refresh connections</button>
+        </form>
+        <p role="status" id="library-status"></p>
+        <div id="media-results" class="record-grid"></div>
+      </details>
+      <form id="original" class="original">
+        <div><p class="eyebrow">ORIGINALS / 01</p><h2>Turn words into video</h2>
+        <p>Write a short English script. Piper narrates your footage or an animated story. Approve the rights in Operations to run Auto cut with Whisper captions.</p>
+        <label>Format<select name="kind"><option>Story</option><option>AI explainer</option><option value="Story 3D">Story 3D · Script to animation</option><option value="Pip 3D">Pip 3D · Bell rescue</option><option>Lighthouse animation</option><option>Story animation</option></select></label>
+        <label hidden id="animation-rights">Script and animation rights URL<input name="evidence" type="url" placeholder="https://…" disabled></label>
+        <label>Footage<select name="scene" required><option value="">Loading footage…</option></select></label>
+        <label>Opening effect · first 15 seconds maximum<select name="effect"><option value="">No effect</option></select></label>
+        <audio id="sound-preview" hidden controls preload="none" aria-label="Preview the selected sound"></audio>
+        <a href="https://github.com/mdn/interactive-examples/blob/main/live-examples/media/cc0-videos/flower.mp4" target="_blank" rel="noreferrer">View Bloom source ↗</a></div>
+        <div><label><span id="script-label">Narration · 3–29 seconds</span><textarea name="script" required minlength="12" maxlength="300" rows="5"></textarea></label>
+        <label><input type="checkbox" id="auto-polish" checked> Humanizer · clean up before rendering</label>
+        <p>Trim common English filler and shorten speaker lines. Direct quotes stay intact. Captions follow the narration.</p>
+        <button type="button" id="clean-script" class="button secondary">Clean up script</button>
+        <label>Opening style<select id="hook-style">
+          <option value="auto">Automatic · use Performance Lab</option>
+          <option value="curiosity">Curiosity</option><option value="story">Story</option><option value="value">Practical value</option>
+        </select></label>
+        <button type="button" id="ai-hook" class="button secondary">Suggest AI hook</button>
+        <p role="status" id="rewrite-status"></p>
+        <div id="rewrite-review" hidden>
+          <p id="rewrite-text"></p>
+          <button type="button" class="button primary" id="apply-edit">Apply edit</button>
+          <button type="button" class="button secondary" id="discard-edit">Keep draft and turn off cleanup</button>
+        </div>
+        <button type="button" id="undo-edit" class="button secondary" hidden>Restore draft</button>
+        <div id="draft-tools">
+          <button class="button secondary" type="button" id="hear-draft">Preview voice</button>
+          <button class="button secondary" type="button" id="draft-copy">Preview posting copy</button>
+          <p role="status" id="draft-timing"></p>
+          <audio id="voice-sample" controls hidden aria-label="Draft narration"></audio>
+          <p id="draft-result" role="status"></p>
+        </div>
+        <p id="original-note"></p>
+        <div id="director" hidden>
+          <button id="auto-design" type="button" class="button secondary">Design with local AI</button>
+          <button id="lift-story" type="button" class="button secondary">Load Going Down</button>
+          <p>Design with local AI keeps your narration and adds [ai]. Preview shot list to generate a cast and settings. Allow a few minutes. Going Down replaces your text with the art-directed [lift] cut.</p>
+          <button id="world" type="button" class="button secondary">Load The Ferryman’s Price</button>
+          <p>Replaces the script. Keep [world] at the start to cast woodland characters and select sets from your narration. Try kitchen, orchard, ferry, forest or window.</p>
+          <button id="midnight" class="button secondary" type="button">Load Midnight · 3D horror</button>
+          <p>Replaces the script with a one-minute forest story. Keep [midnight rabbit] on the first line. Direct rabbit, ghost or empty shots with look, run, throw and ball. Rendering can take several minutes.</p>
+          <details><summary>Direct a shot</summary>
+          <p>Start a line with [forest fox wave happy star] to override the automatic choices. Only the words after the brackets are spoken.</p>
+          <p>Cast up to two characters from fox, rabbit, bear, robot, cat, girl, boy and ghost. Introduce a name with “a rabbit named Rue”.</p>
+          <p>Choose forest, mountain, city, beach, sky or room. Actions include look, run, jump, wave, fly, dance, throw and sleep. Add curious, happy, scared, sad or brave. Props include star, heart, ball, light or none.</p></details>
+          <button id="story-plan" type="button" class="button secondary">Preview shot list</button>
+          <button id="story-preview" type="button" class="button secondary">Render private preview</button>
+          <p role="status" id="preview-status"></p>
+          <div id="preview-result" hidden>
+            <video controls playsinline aria-label="Captioned Story 3D preview"></video>
+            <a download="CLIPIT-story.mp4">Download MP4</a>
+          </div>
+          <div id="shot-output" role="status"></div>
+        </div><button type="button" id="retry-footage" class="button secondary" hidden>Retry footage</button>
+        <button class="button primary" type="submit">Create narrated video</button>
+        <p role="status" id="original-status"></p></div>
+      </form>
       <div class="alert warning"><span class="alert-icon">!</span><div><b>Public metadata discovery is active for configured feeds</b><p>CLIPIT checks explicitly added HTTPS RSS and YouTube channel feeds every 30 minutes. Discovery does not grant reuse rights: items stay in review, and no media is downloaded or processed.</p></div></div>
+      <details id="series-panel"><summary class="button secondary">Series studio · 4–6 connected episodes</summary>
+      <form class="original" id="series">
+        <label><input type="checkbox" name="polish" checked> Humanizer · clean up all episodes before narration</label>
+        <div><p class="eyebrow">SERIES STUDIO / 60 SECONDS EACH</p><h2>Build a season</h2>
+        <p>The Red Coat is an editable horror serial. Each episode ends with a reveal. The finale resolves the mystery and leaves one last question.</p>
+        <label>Series title<input name="title" required maxlength="64" value="The Red Coat"></label>
+        <label>Animation format<select name="mode"><option value="Story animation">Paper cut · Horror</option><option value="Story 3D">Story 3D · Rounded characters</option></select></label>
+        <label>Episode count<select name="count"><option>4</option><option>5</option><option>6</option></select></label>
+        <fieldset class="destinations"><legend>Planned destinations</legend>
+        <label><input type="checkbox" name="platform" value="YouTube">YouTube</label>
+        <label><input type="checkbox" name="platform" value="TikTok">TikTok</label>
+        <label><input type="checkbox" name="platform" value="Instagram">Instagram</label>
+        <label><input type="checkbox" name="platform" value="Facebook">Facebook</label></fieldset>
+        <label>Production rights evidence<input type="url" name="evidence" placeholder="https://…" required></label>
+        <p><label class="inline-confirm"><input name="confirmed" type="checkbox" required> I have rights to produce all episodes and approve local animation and captioning.</label></p>
+        <button type="submit" class="button primary">Queue season</button>
+        <p role="status" id="season-status"></p></div>
+        <div><p>Review each script before queueing. Use 4–12 lines per episode. Change location and character cues to direct each shot.</p>
+        <div id="episode-editors"></div><p>Queue progress appears in Operations. Review completed cuts in Clips before scheduling in Distribution.</p></div>
+      </form></details>
       <div class="content-grid equal"><article class="panel form-panel"><div class="panel-head"><div><h2>Connect a source</h2><p>Record a creator or feed; permission needs separate approval.</p></div></div><form id="source-form" class="form-grid"><label>Source or creator name<input name="name" required maxlength="120" placeholder="Creator, channel, or feed"></label><label>Source type<select name="kind"><option value="manual">Manual / creator</option><option value="youtube">YouTube channel (record only)</option><option value="twitch">Twitch (record only)</option><option value="kick">Kick (record only)</option><option value="rss">RSS / YouTube channel feed (monitor)</option></select></label><label class="span-2">URL <span class="optional">optional</span><input name="url" type="url" placeholder="HTTPS feed URL for RSS monitoring"></label><label class="checkline span-2"><input type="checkbox" name="authorized"> Request a rights review for this source</label><label class="span-2">Permission scope<input name="permission_scope" maxlength="1000" placeholder="Allowed content, platforms, and uses"></label><label class="span-2">Permission evidence<input name="evidence_url" type="url" placeholder="https://…"></label><label class="span-2">Permission expires <span class="optional">optional</span><input name="expires_at" type="datetime-local"></label><label class="span-2">Notes<textarea name="notes" rows="2" placeholder="Permission reference or follow-up notes"></textarea></label><div class="span-2 form-foot"><span class="muted">A rights request remains blocked until evidence is reviewed.</span><button class="button primary">Save source</button></div></form></article>
       <article class="panel form-panel"><div class="panel-head"><div><h2>Log a campaign</h2><p>Manually record verified details. Blank fields stay unknown; saving never accepts a campaign.</p></div></div><form id="campaign-form" class="form-grid"><label class="span-2">Campaign name<input name="name" required maxlength="160" placeholder="Name from the verified offer"></label><label>Platform<input name="platform" maxlength="80" placeholder="Unknown until verified"></label><label>Creator or organization<input name="creator" maxlength="160" placeholder="Unknown until verified"></label><label class="span-2">Authorized source<select name="source_id" id="campaign-source"><option value="">Unknown — select a recorded source</option></select></label><label>Campaign/source ID<input name="external_id" maxlength="200" placeholder="Optional stable ID"></label><label>Campaign URL<input name="campaign_url" type="url" placeholder="https://…"></label><label class="span-2">Rules evidence URL<input name="rules_url" type="url" placeholder="HTTPS terms or campaign rules"></label><label>Rate (USD cents)<input name="rate_cents" type="number" min="0" step="1" placeholder="Unknown"></label><label>Rate basis<select name="rate_basis"><option value="">Unknown</option><option value="flat">Flat per approved submission</option><option value="per_view">Per view</option><option value="per_1000_views">Per 1,000 views</option></select></label><label>Maximum budget (USD cents)<input name="max_budget_cents" type="number" min="0" step="1" placeholder="Unknown"></label><label>Minimum payout (USD cents)<input name="minimum_payout_cents" type="number" min="0" step="1" placeholder="Unknown"></label><label>Required views<input name="required_views" type="number" min="0" step="1" placeholder="Unknown"></label><label>Campaign deadline<input name="deadline_at" type="datetime-local"></label><label class="span-2">Structured rules JSON<textarea name="rules" rows="3" placeholder='{"regions":null,"account_requirements":null,"prohibited_content":null}'></textarea><small>Use null for rules not verified yet. Saving rules requests human review.</small></label><label class="span-2">Submission conditions<textarea name="submission_conditions" rows="2" placeholder="Unknown until verified"></textarea></label><label class="span-2">Terms and restrictions<textarea name="terms" rows="2" placeholder="Exact verified terms, or leave blank when unknown"></textarea></label><div class="span-2 form-foot"><span class="muted">No opportunities are prefilled or fabricated. Acceptance requires separate human approval.</span><button class="button primary">Save campaign details</button></div></form></article></div>
-      <div class="section-row"><div><h2>Discovered items</h2><p>Read-only feed metadata. Establish source rights before scoring or approving processing.</p></div><button class="button secondary small" id="run-discovery">Check feeds now</button></div><div id="discovery-list" class="record-grid"></div>
+      <div class="section-row"><div><h2>Discovered items</h2><p>Read-only feed metadata. Establish source rights before scoring or approving processing.</p></div><button class="button secondary small" id="run-discovery" aria-describedby="feed-note">Check feeds now</button></div><p class="action-note" id="feed-note" role="status"></p><div id="discovery-list" class="record-grid"></div>
       <div class="section-row"><div><h2>Source discovery permissions</h2><p>Record and decide whether a source allows clipping, campaign use, or is restricted/unknown.</p></div></div>
       <div class="content-grid equal"><article class="panel form-panel"><div class="panel-head"><div><h2>Record source permission</h2><p>Clipping or campaign permissions require an HTTPS evidence URL or written evidence.</p></div></div><form id="source-permission-form" class="form-grid"><label class="span-2">Source<select name="source_id" id="source-permission-source" required><option value="">Choose a recorded source</option></select></label><label>Creator or channel <span class="optional">optional</span><input name="creator" maxlength="160" placeholder="Defaults to source name"></label><label>Permission type<select name="permission_type"><option value="unknown">Unknown (blocks processing)</option><option value="clipping_allowed">Clipping allowed</option><option value="campaign">Campaign authorized</option><option value="restricted">Restricted (blocks processing)</option></select></label><label class="span-2">Evidence URL <span class="optional">HTTPS</span><input name="evidence_url" type="url" maxlength="1000" placeholder="https://…"></label><label class="span-2">Evidence notes <span class="optional">or written grant</span><textarea name="evidence_text" rows="2" maxlength="4000" placeholder="Quoted creator grant, license text, or restriction note"></textarea></label><label class="span-2">Expires <span class="optional">optional</span><input name="expires_at" type="datetime-local"></label><div class="span-2 form-foot"><span class="muted">Saved as pending until a human approves or rejects it.</span><button class="button primary">Request source permission</button></div></form></article><article class="panel"><div class="panel-head"><div><h2>Discovery permission reviews</h2><p>Approve or reject recorded source rights for RSS discovery triage.</p></div></div><div id="source-permissions-list" class="stack-list compact-list"></div></article></div>
       <div class="section-row"><div><h2>Source adapters</h2><p>RSS feeds are monitored. YouTube, Twitch, and Kick account integrations still require an authorized provider connection.</p></div></div><div id="adapter-list" class="record-grid"></div>
       <div class="section-row"><div><h2>Your pipeline</h2><p>Only records you add appear here.</p></div></div><div id="discover-list" class="record-grid"></div>
     </section>
 
-    <section class="page" id="page-clips"><div class="page-heading"><div><p class="eyebrow">LOCAL VIDEO WORKFLOW</p><h1>Clips</h1><p class="subhead">Upload, mark a moment, render a vertical clip and review it.</p></div></div>
+    <section class="page" id="page-clips"><div class="page-heading"><div><p class="eyebrow">LOCAL VIDEO WORKFLOW</p><h1>Clips</h1><p class="subhead">Upload a video, then choose Auto cut during rights review or select a moment yourself.</p></div></div>
       <div class="alert warning"><span class="alert-icon">!</span><div><b>Rights come first</b><p>Upload only media you own or are authorized to edit. Uploads stay on this host. Local scene/audio detection and multilingual speech captions run only after a person approves rights. Review both outputs before use.</p></div></div>
-      <div class="content-grid clips-grid"><article class="panel form-panel"><div class="panel-head"><div><h2>1. Add a video</h2><p>Maximum 500 MB per upload. MP4, MOV, MKV, WebM, M4V.</p></div><span class="step-tag">UPLOAD</span></div><form id="upload-form"><label class="drop-zone" for="video-file"><span class="upload-icon">↑</span><b>Choose a video file</b><small id="file-name">Local upload only · max 500 MB</small><input id="video-file" name="video" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.m4v" required></label><label class="checkline"><input name="rights_confirmed" type="checkbox" required> I own this media or have permission to use it.</label><label>Rights basis<select name="rights_basis"><option value="original_work">My original work</option><option value="creator_authorization">Creator permission</option><option value="license">License</option><option value="public_domain">Public domain</option></select></label><label>Permitted scope<input name="rights_scope" required maxlength="1000" placeholder="Editing and publishing approved short-form clips"></label><label>Permission evidence <span class="optional">HTTPS link</span><input name="evidence_url" type="url" placeholder="https://…"></label><label>Permission expires <span class="optional">optional</span><input name="expires_at" type="datetime-local"></label><button class="button primary full">Upload and request rights review</button></form><div id="upload-result" class="inline-result"></div><div class="validation-note">Uploads stay blocked from clipping until a person approves a scoped rights record with evidence.</div></article>
-      <article class="panel form-panel"><div class="panel-head"><div><h2>2. Mark a moment</h2><p>Default window: 20 seconds before, 12 seconds after.</p></div><span class="step-tag">CLIP</span></div><form id="campaign-asset-permission-form" class="form-grid"><label class="span-2">Authorized creator/source<select name="source_id" id="campaign-rights-source" required><option value="">Choose a recorded source</option></select></label><label class="span-2">Uploaded asset<select name="asset_id" id="campaign-rights-asset" required><option value="">Upload a video first</option></select></label><label class="span-2">Specific permission scope<input name="scope" required maxlength="1000" placeholder="This creator permits this video for this campaign and use"></label><label class="span-2">Permission evidence URL<input name="evidence_url" type="url" required placeholder="https://…"></label><button class="button secondary span-2">Request source-linked asset rights review</button><small class="span-2 validation-note">This creates a pending rights record linking one asset to one source. Analysis stays blocked until a human approves it.</small></form><form id="clip-form" class="form-grid"><label class="span-2">Uploaded source<select id="clip-source" name="source_id" required><option value="">Upload a video first</option></select></label><label class="span-2">Accepted campaign <select id="clip-campaign" name="campaign_id"><option value="">No campaign</option></select></label><div class="span-2"><button id="suggest-moments" class="button secondary" type="button">Analyze audio and scene changes</button><small class="validation-note">Campaign analysis requires an accepted campaign and active permission linking the selected asset to its source.</small><div id="moment-suggestions" class="stack-list"></div></div><label>Clip title<input name="title" maxlength="160" required placeholder="Describe the moment"></label><label>Moment time (seconds)<input name="moment_seconds" type="number" min="0" step="0.1" required placeholder="e.g. 125.5"></label><label>Seconds after moment<input name="after_seconds" type="number" min="1" max="100" value="12" required></label><label>Caption override <span class="optional">optional</span><input name="caption" maxlength="2000" placeholder="Leave blank to use a speech transcript when available"></label><div class="span-2 form-foot"><span class="muted">Starting at 0 if moment is under 20s.</span><button class="button primary">Create clip</button></div></form></article></div>
+      <form class="original" id="url-stack">
+        <div><p class="eyebrow">BATCH IMPORT</p><h2>Stack video links</h2>
+        <p>Public YouTube video or live links, Twitch channels, clips or VODs, and direct HTTPS MP4s. Live capture runs for up to 5 minutes per link, in order. Each video needs audio and must be under 500 MB. Keep this tab open during import. Use one batch per rights record.</p>
+        <p>Choose Approve + auto cut in Operations to get non-overlapping captioned highlights. The count depends on length and spoken moments. The score combines audio and cuts (60), speech density (25) and opening hooks (15). It’s an editing guide, not a view forecast.</p></div>
+        <div><label>Video URLs · up to 10, one per line<textarea required name="links" rows="4" placeholder="https://example.com/interview.mp4"></textarea></label>
+        <label>Rights evidence<input name="evidence" required type="url" placeholder="https://…" pattern="https://.+"></label>
+        <button class="button primary" type="submit">Import stack</button>
+        <button class="button secondary" type="button" id="stack-review" hidden>Review rights</button>
+        <ol id="stack-list" aria-live="polite"></ol></div>
+      </form>
+      <div class="content-grid clips-grid"><article class="panel form-panel"><div class="panel-head"><div><h2>1. Add a video</h2><p>Maximum 500 MB per upload. MP4, MOV, MKV, WebM, M4V.</p></div><span class="step-tag">UPLOAD</span></div><form id="upload-form"><label class="drop-zone" for="video-file"><span class="upload-icon">↑</span><b>Choose a video file</b><small id="file-name">Local upload only · max 500 MB</small><input id="video-file" name="video" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.m4v" required></label><label class="checkline"><input name="rights_confirmed" type="checkbox" required> I own this media or have permission to use it.</label><label>Rights basis<select name="rights_basis"><option value="original_work">My original work</option><option value="creator_authorization">Creator permission</option><option value="license">License</option><option value="public_domain">Public domain</option></select></label><label>Permitted scope<input name="rights_scope" required maxlength="1000" placeholder="Editing and publishing approved short-form clips"></label><label>Permission evidence <span class="optional">HTTPS link</span><input name="evidence_url" type="url" placeholder="https://…"></label><label>Permission expires <span class="optional">optional</span><input name="expires_at" type="datetime-local"></label><button class="button primary full">Upload and request rights review</button></form><div id="upload-result" role="status" class="inline-result"></div><button id="review-upload" class="button secondary" hidden>Review rights →</button><div class="validation-note">Uploads stay blocked from clipping until a person approves a scoped rights record with evidence.</div></article>
+      <article class="panel form-panel"><div class="panel-head"><div><h2>2. Mark a moment</h2><p>Default window: 20 seconds before, 12 seconds after.</p></div><span class="step-tag">CLIP</span></div><form id="campaign-asset-permission-form" class="form-grid"><label class="span-2">Authorized creator/source<select name="source_id" id="campaign-rights-source" required><option value="">Choose a recorded source</option></select></label><label class="span-2">Uploaded asset<select name="asset_id" id="campaign-rights-asset" required><option value="">Upload a video first</option></select></label><label class="span-2">Specific permission scope<input name="scope" required maxlength="1000" placeholder="This creator permits this video for this campaign and use"></label><label class="span-2">Permission evidence URL<input name="evidence_url" type="url" required placeholder="https://…"></label><button class="button secondary span-2">Request source-linked asset rights review</button><small class="span-2 validation-note">This creates a pending rights record linking one asset to one source. Analysis stays blocked until a human approves it.</small></form><form id="clip-form" class="form-grid"><label class="span-2">Uploaded source<select id="clip-source" name="source_id" required><option value="">Upload a video first</option></select></label><label class="span-2">Accepted campaign <select id="clip-campaign" name="campaign_id"><option value="">No campaign</option></select></label><div class="span-2"><button id="suggest-moments" class="button secondary" type="button">Analyze audio and scene changes</button><small class="validation-note">Campaign analysis requires an accepted campaign and active permission linking the selected asset to its source.</small><div id="moment-suggestions" role="status" class="stack-list"></div></div><label>Clip title<input name="title" maxlength="160" required placeholder="Describe the moment"></label><label>Moment time (seconds)<input name="moment_seconds" type="number" min="0" step="any" required placeholder="e.g. 125.5"></label><label>Seconds after moment<input name="after_seconds" type="number" min="1" max="100" value="12" required></label><label>Caption override <span class="optional">optional</span><input name="caption" maxlength="2000" placeholder="Leave blank to use a speech transcript when available"></label><div class="span-2 form-foot"><span class="muted">Starting at 0 if moment is under 20s.</span><button class="button secondary" value="draft">Save draft</button><button class="button primary" value="render">Create &amp; render</button></div></form></article></div>
       <div class="section-row"><div><h2>Clip review</h2><p>Rendering never publishes; every output needs your review.</p></div></div><div id="clips-list" class="stack-list"></div>
     </section>
 
     <section class="page" id="page-distribution"><div class="page-heading"><div><p class="eyebrow">PUBLISHING WORKFLOW</p><h1>Distribution</h1><p class="subhead">Prepare platform packages and record outcomes only after you confirm them.</p></div></div>
-      <div class="alert info"><span class="alert-icon">i</span><div><b>No platform accounts are connected</b><p>CLIPIT will not post or submit content. “Prepared” means a local workflow record only. Submitted or published records require your confirmation and an HTTPS evidence link.</p></div></div>
-      <div class="section-row"><div><h2>Publishing requests</h2><p>Save a time and destination for a rights-cleared clip. Requests are blocked until an account is connected.</p></div></div>
+      <article class="panel form-panel" id="learning-panel">
+        <p class="eyebrow">PERFORMANCE LAB</p>
+        <div class="panel-head"><h2 id="lab-title">Edit experiments</h2><button type="button" id="lab-refresh" class="button secondary">Refresh results</button></div>
+        <p id="lab-summary" role="status"></p>
+        <div id="lab-results" class="record-grid"></div>
+        <p id="lab-sync"></p>
+        <button type="button" id="lab-toggle" disabled class="button secondary">Loading settings…</button>
+        <details><summary>How edits are chosen</summary>
+        <p>Auto cuts test opening emphasis, longer story context with a closing zoom, gentler zoom, and two-word captions against a standard cut. Full animations keep their timing. We compare median rates within each platform after at least three sources per version with 100+ views each. We favor a gain of at least 3 percentage points and keep testing alternatives. Results are observational.</p></details>
+        <details><summary>Record published video results</summary>
+        <p>Use counts from the same reporting window. A new entry replaces this clip’s platform totals and takes priority over automatic updates.</p>
+        <p id="trypost-info">TryPost import needs CLIPIT_TRYPOST_KEY in host secrets. Manual entry is available below.</p>
+        <form id="trypost-import" hidden>
+          <label>TryPost post ID<input name="post" required maxlength="36" placeholder="Post UUID"></label>
+          <button type="submit" class="button secondary">Load published metrics</button>
+          <p role="status" id="trypost-status"></p>
+        </form>
+        <form id="lab-form" class="form-grid">
+          <label class="span-2">Approved auto cut<select name="clip_id" required></select></label>
+          <label>Platform<select name="platform"><option>YouTube</option><option>TikTok</option><option>Instagram</option><option>Facebook</option></select></label>
+          <label>Total views<input name="views" type="number" required min="1"></label>
+          <label>Views reaching 3 seconds<input name="held" type="number" min="0"></label>
+          <label>Completed views<input name="completed" type="number" min="0"></label>
+          <label>Likes<input name="likes" type="number" min="0"></label>
+          <label>Post analytics URL<input name="evidence" type="url" required pattern="https://.+" placeholder="https://…"></label>
+          <label class="checkline span-2"><input type="checkbox" name="confirmed" required>I checked these counts against the published post.</label>
+          <button class="button primary" type="submit">Save results</button>
+        </form></details>
+        <div id="lab-history"></div><p role="status" id="lab-message"></p>
+      </article>
+      <div class="panel" id="season-delivery"><a class="button secondary" href="https://www.upload-post.com/" target="_blank" rel="noreferrer">Connect accounts at Upload-Post ↗</a><p>Choose native APIs or Upload-Post in server settings. Check the account shown for each destination. Direct TikTok uploads disable comments, duets and stitches. Public delivery requires account permissions and approval below.</p><div id="season-plans"></div></div>
       <article class="panel form-panel">
         <form id="distribution-request-form" class="form-grid">
-          <label>Approved clip<select name="clip_id" required></select></label>
-          <label>Destination<select name="platform" required><option>YouTube</option><option>TikTok</option><option>Instagram</option><option>Facebook</option><option>Snapchat</option><option>X</option></select></label>
+          <fieldset class="span-2 destinations">
+            <legend>Destinations</legend>
+            <label><input type="checkbox" name="platform" value="YouTube"><span>YouTube Shorts<small data-target="YouTube">Local only</small></span></label>
+            <label><input type="checkbox" name="platform" value="TikTok"><span>TikTok<small data-target="TikTok">Local only</small></span></label>
+            <label><input type="checkbox" name="platform" value="Instagram"><span>Instagram Reels<small data-target="Instagram">Local only</small></span></label>
+            <label><input type="checkbox" name="platform" value="Facebook"><span>Facebook Reels<small data-target="Facebook">Local only</small></span></label>
+            <label><input type="checkbox" name="platform" value="Snapchat"><span>Snapchat<small data-target="Snapchat">Local only</small></span></label>
+            <label><input type="checkbox" name="platform" value="X"><span>X<small data-target="X">Local only</small></span></label>
+          </fieldset>
+          <label class="span-2">Approved clip<select name="clip_id" required></select></label>
           <label>Publishing time (local)<input name="scheduled_at" type="datetime-local" required></label>
           <label>Approved rights record<select name="permission_id" required></select></label>
-          <label class="span-2 checkline"><input name="scope_confirmed" type="checkbox" required> I reviewed the grant and it allows publishing on this destination.</label>
-          <div class="span-2 form-foot"><button class="button primary">Save publishing request</button></div>
+          <label class="span-2 checkline"><input name="scope_confirmed" type="checkbox" required> I reviewed the grant and it allows publishing on every selected destination.</label>
+          <label class="span-2 checkline"><input type="checkbox" name="publish_publicly" disabled> Authorize public uploads at the selected time</label>
+          <div class="span-2 form-foot"><span id="delivery-mode" role="status" class="mode-note"></span><button type="submit" class="button primary">Save local plan</button></div>
         </form>
       </article>
       <div id="distribution-request-list" class="stack-list"></div>
@@ -76,7 +249,7 @@
     </section>
 
     <section class="page" id="page-profit"><div class="page-heading"><div><p class="eyebrow">FINANCIAL RECORDS</p><h1>Profit</h1><p class="subhead">Net profit includes only revenue, expenses and fees that you record.</p></div><button class="button primary" data-open-ledger>＋ Add ledger entry</button></div>
-      <div class="metrics compact"><article class="metric"><div class="metric-top"><span>Verified revenue</span><span class="metric-symbol green">↗</span></div><strong id="p-revenue">$0.00</strong><small>Actual with evidence</small></article><article class="metric"><div class="metric-top"><span>Verified expenses</span><span class="metric-symbol orange">↘</span></div><strong id="p-expenses">$0.00</strong><small>Actual with evidence</small></article><article class="metric"><div class="metric-top"><span>Verified fees</span><span class="metric-symbol orange">−</span></div><strong id="p-fees">$0.00</strong><small>Actual with evidence</small></article><article class="metric"><div class="metric-top"><span>Net profit</span><span class="metric-symbol">＝</span></div><strong id="p-profit">$0.00</strong><small>Verified revenue − expenses − fees</small></article><article class="metric"><div class="metric-top"><span>Paid out</span><span class="metric-symbol">⇣</span></div><strong id="p-payouts">$0.00</strong><small id="p-pending-payouts">Pending: $0.00</small></article></div>
+      <div class="metrics compact"><article class="metric"><div class="metric-top"><span>Verified revenue</span><span class="metric-symbol green"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13L13 3M3 3H13V13"/></svg></span></div><strong id="p-revenue">—</strong><small>Actual with evidence</small></article><article class="metric"><div class="metric-top"><span>Verified expenses</span><span class="metric-symbol orange">↘</span></div><strong id="p-expenses">—</strong><small>Actual with evidence</small></article><article class="metric"><div class="metric-top"><span>Verified fees</span><span class="metric-symbol orange">−</span></div><strong id="p-fees">—</strong><small>Actual with evidence</small></article><article class="metric"><div class="metric-top"><span>Net profit</span><span class="metric-symbol">＝</span></div><strong id="p-profit">—</strong><small>Verified revenue − expenses − fees</small></article><article class="metric"><div class="metric-top"><span>Paid out</span><span class="metric-symbol">⇣</span></div><strong id="p-payouts">—</strong><small id="p-pending-payouts">Pending: —</small></article></div>
       <p class="validation-note">Unverified and legacy records are excluded from actual profit. Simulated records are kept separate and never count as real earnings.</p>
       <article class="panel form-panel narrow" id="ledger-panel"><div class="panel-head"><div><h2>Add a financial record</h2><p>Enter amounts in cents; only evidence-backed actuals enter profit.</p></div></div><form id="ledger-form" class="form-grid"><label>Entry type<select name="kind"><option value="revenue">Revenue</option><option value="expense">Expense</option><option value="fee">Platform / payment fee</option><option value="payout">Payout received</option></select></label><label>Amount (USD cents)<input name="amount_cents" type="number" step="1" placeholder="e.g. 1250"></label><label>Record class<select name="record_type"><option value="actual">Actual record</option><option value="simulated">Simulated test data</option></select></label><label>Verification<select name="verification"><option value="unverified">Unverified</option><option value="verified">Verified with evidence</option></select></label><label>Status<select name="status"><option value="recorded">Recorded</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="paid">Paid</option><option value="failed">Failed</option></select></label><label>Evidence URL<input name="evidence_url" type="url" placeholder="https://… (required when verified)"></label><label>Campaign<select name="campaign_id" id="ledger-campaign"><option value="">No campaign</option></select></label><label>Reference<input name="reference" maxlength="160" placeholder="Invoice, transaction ID"></label><label>Occurred at<input name="occurred_at" type="datetime-local"></label><label>Notes<input name="notes" maxlength="1000" placeholder="Optional details"></label><div class="span-2 form-foot"><span class="muted">Evidence links are user supplied; CLIPIT does not independently verify external accounts.</span><button class="button primary">Record entry</button></div></form></article>
       <div class="section-row"><div><h2>Ledger</h2><p>All recorded revenue, costs, fees and payouts.</p></div></div><div id="ledger-list" class="stack-list"></div>
@@ -88,16 +261,30 @@
         <div><h2>Connections</h2><p>YouTube channel verification</p></div>
         <button type="button" class="button secondary small" id="check-youtube">Check YouTube</button>
       </div><div class="record-row"><div class="record-main"><h3>YouTube · Source</h3>
-        <p id="youtube-connection" aria-live="polite">Checking status…</p>
+        <p id="youtube-connection" role="status" aria-live="polite">Checking status…</p>
       </div></div></article>
       <div class="content-grid equal"><article class="panel"><div class="panel-head"><div><h2>Connected sources</h2><p>Connection type and recorded permission.</p></div><button class="text-button" data-jump="discover">Add source →</button></div><div id="ops-sources" class="stack-list compact-list"></div></article><article class="panel"><div class="panel-head"><div><h2>Rights & approvals</h2><p>Rights stay blocked until evidence and scope are reviewed.</p></div><button class="button secondary small" id="new-approval">Request review</button></div><div id="permissions-list" class="stack-list compact-list"></div><div id="ops-source-permissions" class="stack-list compact-list"></div><div id="approvals-list" class="stack-list compact-list"></div></article></div>
       <div class="content-grid equal"><article class="panel"><div class="panel-head"><div><h2>Queue</h2><p>Video tasks run in the local queue; other task records need manual action.</p></div><button class="button secondary small" id="add-task">＋ Add task</button></div><div id="tasks-list" class="stack-list compact-list"></div></article><article class="panel"><div class="panel-head"><div><h2>Fallback & safety</h2><p>Manual paths available in this workspace.</p></div></div><div class="health-row"><span>Emergency/manual upload</span><b class="state-good">Available</b></div><div class="health-row"><span>External publishing</span><b class="state-muted">Disabled</b></div><div class="health-row"><span>Rights exceptions</span><b class="state-warn">Approval required</b></div><div class="health-row"><span>Secret storage</span><b class="state-muted">Not configured</b></div><button class="button secondary full top-gap" data-jump="clips">Open upload workflow</button></article></div>
     </section>
     <footer class="footer">CLIPIT LIVE <span>·</span> Local development build</footer>
   </main>
-  <section id="auth-gate" class="auth-gate" aria-labelledby="auth-title" hidden>
+  <section id="auth-gate" role="dialog" aria-modal="true" class="auth-gate" aria-labelledby="auth-title" hidden>
     <form id="auth-form" class="auth-card"><span class="brand-mark">C</span><p class="eyebrow">PRIVATE WORKSPACE</p><h1 id="auth-title">Sign in to CLIPIT LIVE</h1><p>Enter the workspace access token configured by the server administrator.</p><label>Access token<input name="token" type="password" autocomplete="current-password" required minlength="32"></label><button class="button primary full">Continue</button><div id="auth-error" class="auth-error" role="alert"></div></form>
   </section>
+  <div id="error-toast" class="toast" data-tone="error" role="alert"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<dialog id="copy-editor" aria-labelledby="copy-heading">
+  <form class="panel">
+    <h2 id="copy-heading">Review posting copy</h2>
+    <input type="hidden" name="clip">
+    <label>Title<input name="heading" required maxlength="100"></label>
+    <label>Description<textarea name="description" rows="5" maxlength="1000"></textarea></label>
+    <label>YouTube tags · up to eight, comma separated<input name="keywords"></label>
+    <p>Direct YouTube uploads use separate fields. Other direct destinations combine the title and description. Review before approving.</p>
+    <p id="copy-status" role="alert"></p>
+    <button type="submit" class="button primary">Save copy</button>
+    <button id="copy-cancel" type="button" class="button secondary">Cancel</button>
+  </form>
+</dialog>
 </body>
 </html>

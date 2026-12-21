@@ -7,6 +7,13 @@ import ipaddress
 import xml.etree.ElementTree as ET
 import hashlib
 import mimetypes
+import media_review
+import humanizer
+import creator_tools
+import library
+import learning
+import insights
+import seo
 import os
 import re
 import shutil
@@ -26,6 +33,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import originals
+import nightmare
+import pip_stage
+import story_engine
+import sourcing
+import editing
+import publishing
 from youtube_connection import YouTubeConnection
 
 youtube_connection = YouTubeConnection()
@@ -64,6 +78,15 @@ CREATE TABLE IF NOT EXISTS distribution_requests(
     created_at TEXT NOT NULL,
     cancelled_at TEXT,
     UNIQUE(clip_id, platform)
+);
+CREATE TABLE IF NOT EXISTS dispatches(
+    request_id TEXT PRIMARY KEY REFERENCES distribution_requests(id) ON DELETE CASCADE,
+    target TEXT NOT NULL, state TEXT NOT NULL, receipt TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS ranked_cuts(clip_id TEXT PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE, score INTEGER, spoken TEXT);
+CREATE TABLE IF NOT EXISTS auto_edits(
+    permission_id TEXT PRIMARY KEY REFERENCES permissions(id),
+    clip_id TEXT UNIQUE REFERENCES clips(id)
 );
 CREATE TABLE IF NOT EXISTS reconciliations(id TEXT PRIMARY KEY, payout_id TEXT NOT NULL UNIQUE, campaign_id TEXT, expected_cents INTEGER, received_cents INTEGER, difference_cents INTEGER, status TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, FOREIGN KEY(payout_id) REFERENCES ledger(id) ON DELETE CASCADE, FOREIGN KEY(campaign_id) REFERENCES campaigns(id) ON DELETE SET NULL);
 """
@@ -477,7 +500,7 @@ def connect():
 def init_db():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     with connect() as db:
-        db.executescript(SCHEMA)
+        db.executescript(SCHEMA + learning.SCHEMA + seo.SCHEMA)
         # Additive migrations preserve records created by earlier CLIPIT LIVE builds.
         ledger_columns = {row[1] for row in db.execute("PRAGMA table_info(ledger)")}
         for name, definition in (
@@ -525,6 +548,196 @@ def add_record(table, fields, db=None):
         with connect() as connection:
             connection.execute(f"INSERT INTO {table} ({','.join(cols)}) VALUES ({','.join('?' for _ in cols)})", list(record.values()))
     return record
+
+def import_media_link(data):
+    url = required(data, "url", 4096)
+    evidence = required(data, "evidence", 2000)
+    if not https_evidence(evidence):
+        raise ValueError("Provide an HTTPS rights record.")
+    safe = uuid.uuid4().hex + ".mp4"
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    target = UPLOAD_DIR / safe
+    with tempfile.TemporaryDirectory(dir=DATA_DIR) as folder:
+        temp = Path(folder) / safe
+        sourcing.download(url, temp, MAX_UPLOAD)
+        valid, message = check_video(temp)
+        if not valid:
+            raise ValueError(message)
+        metadata = dict(probe_media(temp))
+        if not metadata["has_audio"]:
+            raise ValueError("Highlight scoring needs a source with speech.")
+        metadata.update(stack=True, sha256=sourcing.digest(temp), host=urlparse(url).hostname)
+        try:
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                sourcing.unique_file(db,metadata["sha256"])
+                grant = add_record("permissions", dict(source_id=None,asset_id=safe,
+                    rights_basis="license",scope=f"URL stack • {metadata['host']} • review editing and posting rights",
+                    evidence_url=evidence,expires_at="",status="pending",decided_at=""),db)
+                db.execute("INSERT INTO media_assets VALUES(?,?,?,?,?)",
+                           (safe,json.dumps(metadata),"validated",now(),now()))
+                temp.replace(target)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+    return {"id":safe,"permission_id":grant["id"]}
+
+
+def queue_ranked(db,source,permission_id,moments,duration,segments):
+    previous = [r[0] for r in db.execute("SELECT spoken FROM ranked_cuts")]
+    ids = []
+    decision=learning.choose(db)
+    terms=seo.research(db)
+    for score,start,end,beat,text in sourcing.rank(moments,segments,duration,variant=decision[0]):
+        if any(sourcing.similar(text,old) for old in previous):
+            continue
+        if sourcing.overlaps(db,source,start,end):
+            continue
+        clip = add_record("clips",dict(source_path=str(source),source_name=source.name,
+            title=creator_tools.title(text),start_seconds=start,end_seconds=end,
+            moment_seconds=beat,status="queued"),db)
+        learning.assign(db,clip["id"],decision)
+        seo.attach(db,clip,text,terms=terms)
+        ids.append(clip["id"])
+        db.execute("INSERT INTO ranked_cuts VALUES(?,?,?)",(clip["id"],score,text))
+        add_record("tasks",dict(kind="render_clip",payload=json.dumps({"clip_id":clip["id"]}),
+                    result="{}",status="queued",error="",updated_at=now()),db)
+    if not ids:
+        raise ValueError("No fresh spoken highlights. Check Whisper transcription and prior cuts.")
+    db.execute("UPDATE auto_edits SET clip_id=? WHERE permission_id=?",(ids[0],permission_id))
+    return ids[0]
+
+
+def queue_series(data):
+    title = required(data,"title",64)
+    scripts = data.get("episodes")
+    channels = data.get("platforms")
+    evidence = required(data,"evidence",2000)
+    if not isinstance(scripts,list) or not 4<=len(scripts)<=6:
+        raise ValueError("Choose four to six episodes.")
+    if not isinstance(channels,list) or not channels or not all(c in publishing.CHANNELS for c in channels):
+        raise ValueError("Select at least one supported platform.")
+    if not https_evidence(evidence) or data.get("confirmed") is not True:
+        raise ValueError("Confirm local production rights and supply HTTPS evidence.")
+    if not speech_model_ready():
+        raise ValueError("Prepare Whisper captions before starting a series.")
+    mode = data.get("mode",nightmare.MODE)
+    if mode not in (nightmare.MODE,story_engine.MODE):
+        raise ValueError("Choose a supported animation format.")
+    if data.get("humanize", True):
+        scripts = [humanizer.polish(s,mode) for s in scripts]
+    cast = {}
+    season = str(uuid.uuid4())
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        queued = [json.loads(r[0])["script"] for r in db.execute(
+            "SELECT payload FROM tasks WHERE kind='animate_episode' AND status IN ('queued','running')")]
+        for n,script in enumerate(scripts,1):
+            if not isinstance(script,str) or len(script)>1500:
+                raise ValueError("Each episode supports up to 1500 characters.")
+            if mode == story_engine.MODE:
+                script = story_engine.spoken(story_engine.plan(script,cast))
+            else:
+                nightmare.plan(script)
+            sourcing.unique_story(db,script)
+            if any(sourcing.similar(script,old) for old in queued):
+                raise ValueError(f"Episode {n} repeats a queued story.")
+            queued.append(script)
+            series = dict(id=season,title=title,number=n,total=len(scripts),platforms=channels)
+            payload = dict(kind=mode, script=script, evidence=evidence, series=series)
+            if mode == story_engine.MODE:
+                payload.update(directed=scripts[n-1],cast=cast)
+            add_record("tasks", dict(kind="animate_episode",payload=json.dumps(payload),
+                       result="{}",status="queued",error="",updated_at=now()),db)
+    return {"id":season,"count":len(scripts)}
+
+
+def create_original(data, series=None):
+    kind = data.get("kind")
+    script = data.get("script")
+    if not series and data.get("humanize",True):
+        script = humanizer.polish(script,kind)
+    scene = data.get("scene")
+    shots = None
+    if kind == story_engine.MODE:
+        shots = story_engine.plan(data["directed"],data["cast"]) if series else story_engine.plan(script)
+        script = story_engine.spoken(shots)
+        scene = "3D story"
+        source, evidence, basis = shots, data.get("evidence"), "original_work"
+        if not isinstance(evidence,str) or not https_evidence(evidence):
+            raise ValueError("Provide an HTTPS link documenting production rights.")
+    elif kind == nightmare.MODE:
+        if not isinstance(script,str) or len(script)>1500:
+            raise ValueError("Use at most 1500 characters.")
+        nightmare.plan(script)
+        scene = "Animated horror"
+        source, evidence, basis = nightmare.MODE, data.get("evidence"), "original_work"
+        if not isinstance(evidence,str) or not https_evidence(evidence):
+            raise ValueError("Provide an HTTPS link documenting your script and animation rights.")
+    elif kind in ("Lighthouse animation",pip_stage.MODE):
+        if not isinstance(script, str) or len(script)>1300 or len(script.strip().splitlines()) != 6 or not all(
+                line.strip() for line in script.strip().splitlines()):
+            raise ValueError("Write six nonempty lines, up to 1300 characters total.")
+        scene = "Pip and the lighthouse"
+        source = pip_stage.MODE if kind == pip_stage.MODE else None
+        evidence, basis = data.get("evidence"), "original_work"
+        if not isinstance(evidence, str) or not https_evidence(evidence):
+            raise ValueError("Provide an HTTPS link documenting your script and animation rights.")
+    else:
+        if kind not in ("Story", "AI explainer") or not isinstance(script, str) or not 12 <= len(script.strip()) <= 300:
+            raise ValueError("Choose a format and write 12 to 300 characters.")
+        items = originals.catalog(DATA_DIR)
+        if not isinstance(scene, str) or scene not in items:
+            raise ValueError("Choose available footage.")
+        source, evidence, basis = items[scene]
+    if not https_evidence(evidence):
+        raise ValueError("Missing footage rights URL.")
+    with connect() as db:
+        sourcing.unique_story(db,script)
+    safe = f"{uuid.uuid4()}.mp4"
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    target = UPLOAD_DIR / safe
+    with tempfile.TemporaryDirectory(dir=DATA_DIR) as folder:
+        output = Path(folder) / safe
+        effect = library.effects(DATA_DIR).get(str(data.get("effect"))) if data.get("effect") else None
+        if data.get("effect") and not effect:
+            raise ValueError("Select a saved sound effect.")
+        originals.render(source, script.strip(), output, media_binary("ffmpeg"), probe_media)
+        if effect:
+            library.mix(output,effect,media_binary("ffmpeg"))
+        metadata = dict(probe_media(output))
+        if effect:
+            metadata["sound_url"]=effect.with_suffix(".url").read_text().strip()
+        if not metadata["has_audio"] or output.stat().st_size > MAX_UPLOAD:
+            raise ValueError("Invalid narrated video.")
+        metadata.update(sha256=sourcing.digest(output),kind=kind, script=script.strip(), scene=scene, footage_url=evidence)
+        if shots:
+            metadata["shots"] = shots
+        if series:
+            metadata["series"] = series
+            scene = f"{series['title']} • Part {series['number']}/{series['total']}"
+        output.replace(target)
+        try:
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                sourcing.unique_story(db,script)
+                permission = add_record("permissions", dict(
+                    source_id=None, asset_id=safe, rights_basis=basis, scope=f"{kind} • {scene} • {script.strip()[:100]}" + (" • Sound rights "+metadata["sound_url"] if effect else ""),
+                    evidence_url=evidence, expires_at="", status="pending", decided_at=""), db)
+                db.execute("INSERT INTO media_assets(asset_id,metadata,validation_status,created_at,updated_at) VALUES(?,?,?,?,?)",
+                           (safe, json.dumps(metadata), "validated", now(), now()))
+                if series:
+                    db.execute("UPDATE permissions SET status='approved',decided_at=? WHERE id=?", (now(),permission["id"]))
+                    db.execute("INSERT INTO auto_edits(permission_id) VALUES(?)",(permission["id"],))
+                    for step in ("transcribe_asset","detect_moments"):
+                        job = dict(asset_id=safe,auto_permission=permission["id"])
+                        add_record("tasks",dict(kind=step,payload=json.dumps(job),result="{}",status="queued",
+                                   error="",updated_at=now()),db)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+    return {"id": safe, "permission_id": permission["id"], "rights_status": "approved" if series else "pending"}
+
 
 def check_video(path: Path):
     if not path.is_file() or path.stat().st_size <= 0:
@@ -648,7 +861,7 @@ def parse_audio_activity(text):
     selected=[]
     for peak in peaks:
         if all(abs(peak["seconds"]-item["seconds"])>=20 for item in selected): selected.append(peak)
-        if len(selected)==10: break
+        if len(selected)>=max(10,int(frames[-1][0]/20)+1): break
     return sorted(selected,key=lambda item:item["seconds"])
 
 def suggest_audio_moments(source: Path):
@@ -692,7 +905,7 @@ def detect_moments(source: Path):
         else: clusters.append(candidate.copy())
     clusters=[row for row in clusters if 0<row["seconds"]<metadata["duration_seconds"]]
     clusters.sort(key=lambda row:(row["score"],row["seconds"]),reverse=True)
-    return [{**row,"score":round(min(1.0,row["score"]),3)} for row in clusters[:20]]
+    return [{**row,"score":round(min(1.0,row["score"]),3)} for row in clusters[:max(20,int(metadata["duration_seconds"]/5)+1)]]
 
 def speech_model_available():
     try:
@@ -700,19 +913,32 @@ def speech_model_available():
         return importlib.util.find_spec("faster_whisper") is not None
     except (ImportError,ValueError): return False
 
+def cached_whisper_path():
+    root = ROOT / ".models"
+    snapshots = root / "models--Systran--faster-whisper-tiny" / "snapshots"
+    for folder in [root, *sorted(snapshots.glob("*"))]:
+        if all((folder / name).is_file() for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")):
+            return folder
+    return None
+
 def speech_model_ready():
-    if not speech_model_available(): return False
-    local_model=ROOT/".models"
-    return any((folder/"model.bin").is_file() for folder in local_model.glob("models--Systran--faster-whisper-tiny/snapshots/*")) or (local_model/"model.bin").is_file()
+    return speech_model_available() and cached_whisper_path() is not None
 
 @lru_cache(maxsize=1)
 def speech_model():
-    """Load a free multilingual CPU-only Whisper model and cache weights in this project."""
+    """Prefer local weights so a cached model works without network access."""
     if not speech_model_available(): raise ValueError("Local speech captions are unavailable; install requirements-asr.txt")
     from faster_whisper import WhisperModel
-    model_dir=ROOT/".models"
-    model_dir.mkdir(parents=True,exist_ok=True)
-    return WhisperModel("tiny",device="cpu",compute_type="int8",cpu_threads=min(4,os.cpu_count() or 1),num_workers=1,download_root=str(model_dir))
+    model_dir = ROOT / ".models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    cached = cached_whisper_path()
+    try:
+        return WhisperModel(str(cached) if cached else "tiny", device="cpu", compute_type="int8",
+                            cpu_threads=min(4, os.cpu_count() or 1), num_workers=1, download_root=str(model_dir))
+    except Exception as exc:
+        # Hub clients use different transport exceptions. Keep signed URLs out of task records.
+        hint = "Check cached weights in .models." if cached else "Check Hugging Face download access and the .models cache."
+        raise ValueError(f"Whisper could not load ({type(exc).__name__}). {hint}") from exc
 
 def transcribe_media(source: Path):
     model=speech_model()
@@ -748,10 +974,57 @@ def enqueue_campaign_moment_analysis(asset_id, campaign_id):
         if existing: return existing
         return add_record("tasks",{"kind":"detect_moments","payload":serialized,"result":"{}","status":"queued","error":"","updated_at":now()},db)
 
+def queue_auto_edit(source, moments, permission_id):
+    duration = probe_media(source)["duration_seconds"]
+    if duration < 1:
+        raise ValueError("Auto cut needs at least one second of video")
+    moment = max(moments, key=lambda m:m["score"])["seconds"] if moments else min(duration/2, 15)
+    start = max(0, min(moment-10, duration-30))
+    end = min(duration, start+30)
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        grant = db.execute("SELECT * FROM permissions WHERE id=? AND asset_id=?", (permission_id,source.name)).fetchone()
+        if not permission_is_active(grant):
+            raise ValueError("Upload rights expired before editing")
+        asset = db.execute("SELECT metadata FROM media_assets WHERE asset_id=?", (source.name,)).fetchone()
+        if asset and json.loads(asset["metadata"]).get("kind") in ("Lighthouse animation",nightmare.MODE,pip_stage.MODE,story_engine.MODE):
+            start, end = 0, duration
+        plan = db.execute("SELECT clip_id FROM auto_edits WHERE permission_id=?", (permission_id,)).fetchone()
+        if not plan:
+            raise ValueError("Missing automatic editing plan")
+        if plan["clip_id"]:
+            return plan["clip_id"]
+        transcript = db.execute("SELECT segments FROM media_transcripts WHERE asset_id=?", (source.name,)).fetchone()
+        if asset and json.loads(asset["metadata"]).get("stack"):
+            return queue_ranked(db,source,permission_id,moments,duration,json.loads(transcript["segments"]) if transcript else [])
+        decision=learning.choose(db)
+        if end-start<duration and decision[0] in ("hook","story"):
+            span,lead=(30,3) if decision[0]=="hook" else (40,15)
+            start=max(0,min(moment-lead,duration-span))
+            end=min(duration,start+span)
+        if sourcing.overlaps(db,source,start,end):
+            raise ValueError("This cut overlaps a previous clip.")
+        words = [w["text"] for w in json.loads(transcript["segments"]) if start <= w["start"] < end] if transcript else []
+        title = creator_tools.title(" ".join(words)) or f"Highlight at {moment:.1f}s"
+        series = json.loads(asset["metadata"]).get("series") if asset else None
+        if series:
+            if not words:
+                raise ValueError("No captions for this episode. Check Whisper.")
+            title = f"{series['title']} • Part {series['number']}/{series['total']}"
+        clip = add_record("clips", {"source_path":str(source),"source_name":source.name,"title":title,
+            "start_seconds":start,"end_seconds":end,"moment_seconds":moment,"status":"queued"}, db)
+        learning.assign(db,clip["id"],decision)
+        seo.attach(db,clip," ".join(words),fixed=bool(series))
+        db.execute("UPDATE auto_edits SET clip_id=? WHERE permission_id=?", (clip["id"],permission_id))
+        add_record("tasks",{"kind":"render_clip","payload":json.dumps({"clip_id":clip["id"]}),
+                   "result":"{}","status":"queued","error":"","updated_at":now()},db)
+        return clip["id"]
+
+
 def claim_next_video_task():
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        row=db.execute("SELECT * FROM tasks WHERE status='queued' AND kind IN ('detect_moments','transcribe_asset','render_clip') ORDER BY created_at,id LIMIT 1").fetchone()
+        row=db.execute("SELECT * FROM tasks WHERE status='queued' AND kind IN ('detect_moments','transcribe_asset','render_clip','animate_episode') ORDER BY created_at,rowid LIMIT 1").fetchone()
         if not row: return None
         cursor=db.execute("UPDATE tasks SET status='running',updated_at=? WHERE id=? AND status='queued'",(now(),row["id"]))
         return dict(row) if cursor.rowcount else None
@@ -762,7 +1035,9 @@ def process_next_video_task():
     status="completed"; error=""
     try:
         payload=json.loads(task["payload"] or "{}")
-        if task["kind"]=="render_clip":
+        if task["kind"]=="animate_episode":
+            result=create_original(payload,series=payload["series"])
+        elif task["kind"]=="render_clip":
             result=render_clip(payload["clip_id"])
             if result["status"] in {"blocked","failed"}:
                 status=result["status"]; error=result.get("error","")
@@ -785,6 +1060,8 @@ def process_next_video_task():
                     for moment in moments:
                         db.execute("INSERT INTO media_moments(id,asset_id,seconds,score,signals,method,created_at) VALUES(?,?,?,?,?,?,?)",(str(uuid.uuid4()),asset_id,moment["seconds"],moment["score"],json.dumps(moment["signals"]),"ffmpeg_audio_and_scene_analysis",now()))
                 result={"asset_id":asset_id,"moments":moments,"method":"FFmpeg audio activity and visual scene-change analysis"}
+                if payload.get("auto_permission"):
+                    result["clip_id"]=queue_auto_edit(source,moments,payload["auto_permission"])
         elif task["kind"]=="transcribe_asset":
             asset_id=payload["asset_id"]
             source=(UPLOAD_DIR/asset_id).resolve()
@@ -797,10 +1074,14 @@ def process_next_video_task():
                 if not valid: raise ValueError(message)
                 transcript=transcribe_media(source)
                 with connect() as db:
+                    asset = db.execute("SELECT metadata FROM media_assets WHERE asset_id=?", (asset_id,)).fetchone()
+                    metadata = json.loads(asset["metadata"]) if asset else {}
+                    if metadata.get("script"):
+                        originals.align_script(transcript, metadata["script"], metadata["duration_seconds"])
                     db.execute("INSERT INTO media_transcripts(asset_id,language,model,transcript,segments,created_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET language=excluded.language,model=excluded.model,transcript=excluded.transcript,segments=excluded.segments,updated_at=excluded.updated_at",(asset_id,transcript["language"],transcript["model"],transcript["text"],json.dumps(transcript["segments"],separators=(",",":")),now(),now()))
                 result={"asset_id":asset_id,"language":transcript["language"],"segment_count":len(transcript["segments"]),"transcript":transcript["text"][:1000],"model":transcript["model"]}
         else: raise ValueError("Unsupported video task")
-    except (ValueError,KeyError,sqlite3.Error,OSError,subprocess.SubprocessError) as exc:
+    except (ValueError,KeyError,TypeError,RuntimeError,sqlite3.Error,OSError,subprocess.SubprocessError) as exc:
         status="failed"; error=str(exc)[:500]; result={}
     with connect() as db:
         db.execute("UPDATE tasks SET status=?,error=?,result=?,updated_at=? WHERE id=?",(status,error,json.dumps(result,separators=(",",":"))[:16000],now(),task["id"]))
@@ -817,7 +1098,7 @@ def background_worker(stop_event=None, poll_seconds=0.5):
 
 def recover_interrupted_video_tasks():
     with connect() as db:
-        cursor=db.execute("UPDATE tasks SET status='queued',error='',updated_at=? WHERE status='running' AND kind IN ('detect_moments','transcribe_asset','render_clip')",(now(),))
+        cursor=db.execute("UPDATE tasks SET status='queued',error='',updated_at=? WHERE status='running' AND kind IN ('detect_moments','transcribe_asset','render_clip','animate_episode')",(now(),))
         return cursor.rowcount
 
 def start_background_worker():
@@ -935,6 +1216,15 @@ def distribution_block_reason(db, clip, permission, platform, scheduled_at):
 
 def distribution_request_view(db, request):
     result = dict(request)
+    dispatch = db.execute("SELECT * FROM dispatches WHERE request_id=?", (request["id"],)).fetchone()
+    if dispatch:
+        result.pop("target", None)
+        reasons = {"accepted": "Provider accepted the upload. Verify publication separately.",
+                   "unconfirmed": "Verify provider history before taking further action.",
+                   "sending": "Transfer in progress. Cancellation locked.",
+                   "paused": "Recheck account and rights, then cancel and reschedule."}
+        if dispatch["state"] in reasons:
+            return {**result,"status":dispatch["state"],"reason":reasons[dispatch["state"]],"receipt":dispatch["receipt"]}
     clip = db.execute("SELECT * FROM clips WHERE id=?", (request["clip_id"],)).fetchone()
     result["clip_title"] = clip["title"]
     if request["cancelled_at"]:
@@ -945,7 +1235,132 @@ def distribution_request_view(db, request):
     )
     if reason:
         return {**result, "status": "blocked", "reason": reason}
+    if dispatch:
+        if publishing.destination(request["platform"]) != json.loads(dispatch["target"]):
+            return {**result, "status":"paused", "reason":"Publishing profile changed or disabled."}
+        return {**result, "status":"scheduled", "reason":"Public upload authorized at the scheduled time."}
+    if publishing.destination(request["platform"]):
+        return {**result, "status":"local", "reason":"Local plan only. No upload authorized."}
     return {**result, "status": "not_connected", "reason": "Connect an approved publishing account for this platform."}
+
+def schedule_season(data):
+    from datetime import timedelta
+    season_id = required(data,"id",64)
+    first = datetime.fromisoformat(validate_expiry(required(data,"scheduled_at",80)).replace("Z","+00:00"))
+    first = first.astimezone(timezone.utc)
+    interval = data.get("interval")
+    if interval not in (12,24,48):
+        raise ValueError("Choose 12, 24 or 48 hours.")
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute("""SELECT m.metadata, a.clip_id, p.id AS grant_id FROM media_assets m
+            JOIN permissions p ON p.asset_id=m.asset_id JOIN auto_edits a ON a.permission_id=p.id
+            WHERE json_extract(m.metadata,'$.series.id')=? ORDER BY json_extract(m.metadata,'$.series.number')""",
+            (season_id,)).fetchall()
+        if not rows:
+            raise ValueError("Unknown series.")
+        results = []
+        for index,row in enumerate(rows):
+            series = json.loads(row["metadata"])["series"]
+            if len(rows)!=series["total"] or series["number"]!=index+1 or not row["clip_id"]:
+                raise ValueError("All episodes must be ready before scheduling.")
+            if data.get("platforms")!=series["platforms"]:
+                raise ValueError("Review your series destinations.")
+            request = dict(data,clip_id=row["clip_id"],permission_id=row["grant_id"],
+                           scheduled_at=(first+timedelta(hours=index*interval)).isoformat())
+            saved,_ = save_distribution(request,db)
+            results.extend(saved)
+        return results
+
+
+def save_distribution(data,transaction=None):
+    from contextlib import nullcontext
+    clip_id = required(data, "clip_id", 80)
+    permission_id = required(data, "permission_id", 80)
+    if not isinstance(data,dict): raise ValueError("Expected a publishing request")
+    platforms = data.get("platforms", [data.get("platform")])
+    if (not isinstance(platforms, list) or not platforms or
+        any(not isinstance(p, str) or p not in DISTRIBUTION_PLATFORMS for p in platforms)
+        or len(set(platforms)) != len(platforms)):
+        raise ValueError("Choose distinct supported destinations.")
+    if data.get("scope_confirmed") is not True:
+        raise ValueError("Review the grant for every destination.")
+    raw_time = validate_expiry(required(data, "scheduled_at", 80))
+    scheduled = datetime.fromisoformat(raw_time.replace("Z", "+00:00")).astimezone(timezone.utc)
+    if scheduled <= datetime.now(timezone.utc):
+        raise ValueError("Choose a publishing time in the future.")
+    armed = data.get("publish_publicly") is True
+    results = []
+    with (nullcontext(transaction) if transaction is not None else connect()) as db:
+        if transaction is None:
+            db.execute("BEGIN IMMEDIATE")
+        clip = db.execute("SELECT * FROM clips WHERE id=?", (clip_id,)).fetchone()
+        if not clip:
+            raise ValueError("Clip not found.")
+        permission = db.execute("SELECT * FROM permissions WHERE id=?", (permission_id,)).fetchone()
+        for platform in platforms:
+            reason = distribution_block_reason(db, clip, permission, platform, scheduled)
+            if reason:
+                raise PermissionError(reason)
+            target = publishing.destination(platform)
+            if armed and platform=="Facebook" and clip["end_seconds"]-clip["start_seconds"]>90:
+                raise ValueError("Select a clip up to 90 seconds for Facebook Reels.")
+            if armed and (not target or not isinstance(data.get("targets"),dict) or data["targets"].get(platform) != target):
+                raise PermissionError("Review the current publishing profile before scheduling.")
+            existing = db.execute("SELECT * FROM distribution_requests WHERE clip_id=? AND platform=?",
+                                  (clip_id, platform)).fetchone()
+            if existing and not existing["cancelled_at"]:
+                raise FileExistsError("An active request already exists for " + platform)
+            if existing:
+                request_id = existing["id"]
+                db.execute("UPDATE distribution_requests SET permission_id=?,scheduled_at=?,cancelled_at=NULL WHERE id=?",
+                           (permission_id, scheduled.isoformat(), request_id))
+            else:
+                request_id = add_record("distribution_requests", {
+                    "clip_id": clip_id, "permission_id": permission_id, "platform": platform,
+                    "scheduled_at": scheduled.isoformat()}, db)["id"]
+            if armed:
+                db.execute("INSERT INTO dispatches(request_id,target,state) VALUES(?,?,'scheduled')",
+                           (request_id, json.dumps(target)))
+            row = db.execute("SELECT * FROM distribution_requests WHERE id=?", (request_id,)).fetchone()
+            results.append(distribution_request_view(db, row))
+    return (results if "platforms" in data else results[0]), (200 if existing and len(results)==1 else 201)
+
+
+def dispatch_due():
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""SELECT r.*,d.target FROM distribution_requests r JOIN dispatches d ON r.id=d.request_id
+            WHERE d.state='scheduled' AND r.cancelled_at IS NULL AND r.scheduled_at<=?
+            ORDER BY r.scheduled_at LIMIT 1""", (datetime.now(timezone.utc).isoformat(),)).fetchone()
+        if not row:
+            return False
+        target = publishing.destination(row["platform"])
+        view = distribution_request_view(db, row)
+        if view["status"] != "scheduled" or target != json.loads(row["target"]):
+            db.execute("UPDATE dispatches SET state='paused' WHERE request_id=?", (row["id"],))
+            return True
+        clip = db.execute("SELECT clips.*,p.description,p.keywords FROM clips LEFT JOIN post_copy p ON p.clip_id=clips.id WHERE clips.id=?", (row["clip_id"],)).fetchone()
+        db.execute("UPDATE dispatches SET state='sending' WHERE request_id=?", (row["id"],))
+    try:
+        receipt = publishing.send(clip, row["platform"], target, row["id"])
+        state = "accepted"
+    except Exception:
+        state, receipt = "unconfirmed", ""
+    with connect() as db:
+        db.execute("UPDATE dispatches SET state=?,receipt=? WHERE request_id=?", (state, receipt, row["id"]))
+    return True
+
+
+def publishing_worker():
+    while True:
+        try:
+            if dispatch_due():
+                continue
+        except (OSError, sqlite3.Error, ValueError):
+            print("Publishing queue unavailable. Check local storage.", flush=True)
+        time.sleep(10)
+
 
 def render_clip(clip_id):
     """Render via locally installed ffmpeg. Never reports success before output validation."""
@@ -986,12 +1401,24 @@ def render_clip(clip_id):
     output = UPLOAD_DIR / f"{clip_id}-vertical.mp4"
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-ss", str(clip["start_seconds"]), "-i", str(source), "-t", str(duration), "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output)]
     try:
-        subprocess.run(cmd, check=True, capture_output=True, timeout=600)
+        with connect() as db:
+            ranked = db.execute("SELECT 1 FROM ranked_cuts WHERE clip_id=?", (clip_id,)).fetchone()
+            automatic = ranked or db.execute("SELECT 1 FROM auto_edits WHERE clip_id=?", (clip_id,)).fetchone()
+            transcript = db.execute("SELECT segments FROM media_transcripts WHERE asset_id=?", (source.name,)).fetchone()
+            variant=learning.assign(db,clip_id) if automatic else 'base'
+        with tempfile.TemporaryDirectory(prefix="clipit-edit-") as folder:
+            burned = automatic and editing.apply_effects(cmd, clip, transcript, folder, source_metadata["has_audio"],variant=variant)
+            if ranked and not burned:
+                raise ValueError("Ranked clips require timed captions.")
+            subprocess.run(cmd, check=True, capture_output=True, timeout=600, cwd=folder)
         valid, message = check_video(output)
         if not valid:
             raise ValueError(message)
-        quality_ok,quality_message=verify_vertical_video(output,duration,expected_audio=source_metadata["has_audio"])
+        quality_ok,quality_message=verify_vertical_video(output,duration,expected_audio=bool(source_metadata["has_audio"] or (automatic and os.getenv("CLIPIT_LICENSED_MUSIC"))))
         if quality_ok is not True: raise ValueError(quality_message)
+        if automatic:
+            quality_message += " · " + ("Captions embedded" if burned else "No embedded captions")
+            quality_message += " · " + learning.LABELS[variant] + " · " + media_review.review(output)
         with connect() as db:
             db.execute("UPDATE clips SET output_path=?,status='needs_review',quality='passed',error=? WHERE id=?", (str(output),quality_message,clip_id))
         return {"status": "rendered", "path": str(output),"quality":"passed","message":quality_message}
@@ -1003,6 +1430,11 @@ def render_clip(clip_id):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "ClipitLive/0.1"
+
+    def end_headers(self):
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Permissions-Policy","camera=(), microphone=(), geolocation=()")
+        super().end_headers()
 
     def log_message(self, fmt, *args):
         print(f"[{now()}] {self.address_string()} {fmt % args}")
@@ -1079,10 +1511,10 @@ class Handler(BaseHTTPRequestHandler):
                     "live_discovery":{"state":"operational" if DISCOVERY_THREAD and DISCOVERY_THREAD.is_alive() else "ready","detail":"Configured public HTTPS RSS and YouTube channel feeds are polled every 30 minutes; items remain rights-review only"},
                     "ffmpeg":{"state":"installed" if ffmpeg_installed else "unavailable","operational":media_operational,"detail":media_test_detail},
                     "ffprobe":{"state":"installed" if ffprobe_installed else "unavailable","operational":media_operational,"detail":media_test_detail},
-                    "automatic_captions":{"state":"operational" if speech_model_ready() else "ready" if speech_model_available() else "unavailable","detail":"Free multilingual tiny Whisper model is cached for local CPU transcription" if speech_model_ready() else "Free local transcription will cache its model on the first rights-approved task" if speech_model_available() else "Install requirements-asr.txt for local transcription; manual WebVTT captions remain available"},
+                    "automatic_captions":{"state":"operational" if speech_model_ready() else "download required" if speech_model_available() else "unavailable","detail":"Free multilingual tiny Whisper model is cached for local CPU transcription" if speech_model_ready() else "Free local transcription will cache its model on the first rights-approved task" if speech_model_available() else "Install requirements-asr.txt for local transcription; manual WebVTT captions remain available"},
                     "video_rendering":{"state":"operational" if media_operational else "blocked","operational":media_operational,"detail":media_test_detail},
                     "background_processing":{"state":"operational" if WORKER_THREAD and WORKER_THREAD.is_alive() else "unavailable","detail":"Persistent SQLite video task queue is running" if WORKER_THREAD and WORKER_THREAD.is_alive() else "No worker is running"},
-                    "publishing":{"state":"unavailable","detail":"No platform integration is connected"},
+                    "publishing":{"state":"configured" if any(map(publishing.destination,publishing.CHANNELS)) else "unavailable","detail":"Live publishing requires a secured profile and explicit per-request approval"},
                 },
                 "timestamp":now(),
             }); return
@@ -1091,6 +1523,23 @@ class Handler(BaseHTTPRequestHandler):
                 requests = db.execute("SELECT * FROM distribution_requests ORDER BY cancelled_at IS NOT NULL, scheduled_at DESC LIMIT 500").fetchall()
                 rows = [distribution_request_view(db, request) for request in requests]
             self.send_json(rows); return
+        if path == "/api/research":
+            with connect() as db:
+                self.send_json(seo.overview(db))
+            return
+        if path == "/api/learning":
+            with connect() as db:
+                report=learning.report(db)
+                report["clips"]=[dict(r) for r in db.execute("""SELECT c.id,c.title,e.variant,e.reason
+                    FROM experiments e JOIN clips c ON c.id=e.clip_id
+                    WHERE c.status='approved' AND c.quality='passed' ORDER BY e.rowid DESC""")]
+                report["recent"]=[dict(r) for r in db.execute("""SELECT p.*,c.title FROM performance p
+                    JOIN clips c ON c.id=p.clip_id ORDER BY updated DESC LIMIT 10""")]
+            report["trypost"]=bool(os.getenv("CLIPIT_TRYPOST_KEY"))
+            report["sync"]=insights.STATUS if os.getenv("CLIPIT_ANALYTICS")=="1" else None
+            self.send_json(report); return
+        if path == "/api/publishing":
+            self.send_json({name: publishing.destination(name) for name in publishing.CHANNELS}); return
         if path == "/api/connections/youtube":
             self.send_json(youtube_connection.status(len(self.auth_token()) >= 32)); return
         if path == "/api/adapters":
@@ -1145,6 +1594,24 @@ class Handler(BaseHTTPRequestHandler):
                     amounts["payout"] += cents
             revenue = amounts["revenue"]; expense = amounts["expense"]; fees = amounts["fee"]
             self.send_json({"counts": counts, "revenue_cents": revenue, "expenses_cents": expense, "fees_cents": fees, "profit_cents": revenue-expense-fees, "payouts_cents": amounts["payout"], "pending_payout_cents": pending_payouts, "simulated_revenue_cents": amounts["simulated_revenue"], "simulated_expenses_cents": amounts["simulated_expense"], "simulated_fees_cents": amounts["simulated_fee"], "simulated_payouts_cents": amounts["simulated_payout"], "task_status": {r["status"]: r["n"] for r in health}, "currency": "USD", "note": "Profit includes only evidence-backed actual records in recognized statuses. Legacy, unverified, simulated, and pending amounts are excluded."}); return
+        if path == "/api/library/sound":
+            name=parse_qs(urlparse(self.path).query).get("name",[""])[0]
+            sound=library.effects(DATA_DIR).get(name)
+            if not sound:
+                self.send_error(404); return
+            self.send_response(200)
+            self.send_header("Content-Type","audio/wav")
+            self.send_header("Content-Length",str(sound.stat().st_size))
+            self.send_header("Cache-Control","private, no-store")
+            self.end_headers()
+            with sound.open("rb") as audio:
+                shutil.copyfileobj(audio,self.wfile)
+            return
+        if path == "/api/library":
+            self.send_json(dict(providers={p:library.missing(p) for p in library.KEYS},
+                                sounds=list(library.effects(DATA_DIR)))); return
+        if path == "/api/footage":
+            self.send_json(list(originals.catalog(DATA_DIR))); return
         if path == "/api/uploads":
             files=[]
             if UPLOAD_DIR.exists():
@@ -1220,7 +1687,10 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             table = {"sources": "sources", "campaigns": "campaigns", "clips": "clips", "ledger": "ledger", "tasks": "tasks", "approvals": "approvals", "permissions":"permissions"}.get(path.removeprefix("/api/"))
             if table:
-                with connect() as db: rows = [dict(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY created_at DESC LIMIT 500").fetchall()]
+                query = ("SELECT clips.*, ranked_cuts.score AS highlight_score,p.description,p.keywords,p.signals FROM clips LEFT JOIN ranked_cuts ON ranked_cuts.clip_id=clips.id LEFT JOIN post_copy p ON p.clip_id=clips.id"
+                         if table=="clips" else f"SELECT * FROM {table}")
+                with connect() as db:
+                    rows = [dict(r) for r in db.execute(query+" ORDER BY created_at DESC LIMIT 500")]
                 if table=="tasks":
                     for row in rows:
                         for field in ("payload","result"):
@@ -1264,6 +1734,121 @@ class Handler(BaseHTTPRequestHandler):
                 secure="; Secure" if urlparse(origin or "").scheme=="https" or self.headers.get("X-Forwarded-Proto","").split(",",1)[0].strip().lower()=="https" else ""
                 self.send_response(204); self.send_header("Set-Cookie",f"clipit_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"); self.send_header("Cache-Control","no-store"); self.end_headers(); return
             if path.startswith("/api/") and not self.require_auth(): return
+            if path == "/api/series/schedule":
+                try:
+                    self.send_json(schedule_season(self.read_json()),201)
+                except FileExistsError as exc:
+                    self.send_json({"error":str(exc)},409)
+                return
+            if path == "/api/learning":
+                d=self.read_json()
+                with connect() as db:
+                    if type(d.get("enabled")) is bool:
+                        db.execute("UPDATE learning_settings SET enabled=?",(int(d["enabled"]),))
+                    else:
+                        evidence=required(d,"evidence",1000)
+                        if not https_evidence(evidence) or d.get("confirmed") is not True:
+                            raise ValueError("Confirm publication and supply an HTTPS analytics link.")
+                        learning.record(db,required(d,"clip_id",80),required(d,"platform",20),
+                            d.get("views"),d.get("likes"),d.get("held"),d.get("completed"),evidence,"reported")
+                self.send_json({"saved":True}); return
+            if path == "/api/library/search":
+                d=self.read_json()
+                self.send_json(library.search(d.get("provider"),d.get("query",""))); return
+            if path == "/api/library/save":
+                d=self.read_json()
+                if d.get("licensed") is not True:
+                    raise ValueError("Review the source terms before saving.")
+                self.send_json(library.save(d.get("key"),DATA_DIR,media_binary("ffmpeg")),201); return
+            if path == "/api/research":
+                d=self.read_json()
+                if d.get("action")=="refresh":
+                    seo.refresh(connect,force=True)
+                elif d.get("action")=="import":
+                    rows=seo.parse_csv(d.get("csv"))
+                    with connect() as db:
+                        seo.save(db,"OpenSEO CSV",rows)
+                else:
+                    raise ValueError("Choose refresh or import.")
+                with connect() as db:
+                    self.send_json(seo.overview(db))
+                return
+            if path in ("/api/audition","/api/draft-copy"):
+                d=self.read_json()
+                kind=required(d,"kind",50)
+                script=required(d,"script",1500)
+                if d.get("humanize",True):
+                    script=humanizer.polish(script,kind)
+                if path=="/api/draft-copy":
+                    if kind==story_engine.MODE:
+                        script=story_engine.spoken(story_engine.plan(script))
+                    with connect() as db:
+                        self.send_json(seo.draft(script,seo.research(db)))
+                    return
+                with tempfile.TemporaryDirectory() as tmp:
+                    audio=Path(tmp)/"voice.wav"
+                    duration,(low,high)=originals.audition(kind,script,audio)
+                    self.send_response(200)
+                    self.send_header("Content-Type","audio/wav")
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("Content-Length",str(audio.stat().st_size))
+                    self.send_header("X-Voice-Timing",json.dumps([duration,low,high]))
+                    self.end_headers()
+                    with audio.open("rb") as src:
+                        shutil.copyfileobj(src,self.wfile)
+                return
+            if path == "/api/post-copy":
+                with connect() as db:
+                    seo.edit(db,self.read_json())
+                self.send_json({"saved":True}); return
+            if path == "/api/trypost/metrics":
+                result=creator_tools.trypost(self.read_json().get("post"))
+                if not https_evidence(result["evidence"]):
+                    raise ValueError("Missing valid published post URL.")
+                self.send_json(result); return
+            if path == "/api/humanize":
+                d = self.read_json()
+                script = required(d,"script",1500)
+                if d.get("hook"):
+                    with connect() as db:
+                        lab=learning.report(db)
+                    revised=humanizer.suggest(script,d.get("mode","auto"),lab["leader"] if lab["enabled"] else "base")
+                else:
+                    revised=humanizer.polish(script,d.get("kind"))
+                self.send_json({"script":revised}); return
+            if path == "/api/story-preview":
+                from cinema_preview import preview
+                d = self.read_json()
+                script = humanizer.polish(d.get("script"),story_engine.MODE) if d.get("humanize",True) else d.get("script")
+                if not speech_model_ready():
+                    raise ValueError("Prepare local Whisper captions before rendering a preview.")
+                with tempfile.TemporaryDirectory() as folder:
+                    movie = Path(folder) / "preview.mp4"
+                    try:
+                        preview(script, movie)
+                    except (ImportError, OSError, subprocess.SubprocessError) as exc:
+                        raise ValueError("Preview failed. Check local voice, renderer and FFmpeg setup.") from exc
+                    self.send_response(200)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Type", "video/mp4")
+                    self.send_header("Content-Length", str(movie.stat().st_size))
+                    self.end_headers()
+                    with movie.open("rb") as stream:
+                        shutil.copyfileobj(stream, self.wfile)
+                return
+            if path == "/api/story-plan":
+                d = self.read_json()
+                shots = story_engine.plan(humanizer.polish(d.get("script"),story_engine.MODE) if d.get("humanize",True) else d.get("script"))
+                if shots[0].get("style") == "ai":
+                    import director
+                    director.design(shots)
+                self.send_json(shots); return
+            if path == "/api/series":
+                self.send_json(queue_series(self.read_json()),202); return
+            if path == "/api/import-video":
+                self.send_json(import_media_link(self.read_json()),201); return
+            if path == "/api/originals":
+                self.send_json(create_original(self.read_json()), 201); return
             if path == "/api/source-permissions":
                 d=self.read_json(); source_id=d.get("source_id")
                 if not isinstance(source_id,str) or not source_id: raise ValueError("source_id is required")
@@ -1453,7 +2038,14 @@ class Handler(BaseHTTPRequestHandler):
                 if moment>=metadata["duration_seconds"]: raise ValueError("Moment must be inside the source video's duration")
                 start=max(0,moment-20); end=min(moment+float(d.get("after_seconds",12)),metadata["duration_seconds"])
                 if not 1 <= end-start <= 120: raise ValueError("Clip duration must be between 1 and 120 seconds")
-                record=add_record("clips", {"title":title,"source_name":str(d.get("source_name", "Manual upload"))[:160],"source_path":str(source),"output_path":"","start_seconds":start,"end_seconds":end,"moment_seconds":moment,"caption":str(d.get("caption", ""))[:2000],"campaign_id":campaign_id,"status":"needs_review","quality":"pending","error":""})
+                with connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if sourcing.overlaps(db,source,start,end):
+                        raise ValueError("This cut shares footage with a previous clip.")
+                    record=add_record("clips", {"title":title,"source_name":str(d.get("source_name", "Manual upload"))[:160],"source_path":str(source),"output_path":"","start_seconds":start,"end_seconds":end,"moment_seconds":moment,"caption":str(d.get("caption", ""))[:2000],"campaign_id":campaign_id,"status":"needs_review","quality":"pending","error":""},db)
+                    transcript=db.execute("SELECT segments FROM media_transcripts WHERE asset_id=?",(source_id,)).fetchone()
+                    text=" ".join(w["text"] for w in json.loads(transcript[0]) if start<=w["start"]<end) if transcript else ""
+                    seo.attach(db,record,text or record["caption"],fixed=True)
                 self.send_json(record,201); return
             if path == "/api/discover/moments":
                 d=self.read_json(); source_id=required(d,"source_id",100)
@@ -1495,6 +2087,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(record,201); return
             if path == "/api/tasks":
                 d=self.read_json(); kind=required(d,"kind",50)
+                if kind=="animate_episode": raise ValueError("Use the series workflow.")
                 task=add_record("tasks", {"kind":kind,"payload":json.dumps(d.get("payload",{}))[:4000],"status":"queued","error":"","updated_at":now()})
                 self.send_json(task,201); return
             if path == "/api/approvals":
@@ -1526,15 +2119,25 @@ class Handler(BaseHTTPRequestHandler):
                 permission_id=path.split("/")[3]; d=self.read_json(); decision=d.get("decision")
                 if not isinstance(decision,str) or decision not in {"approved","rejected"}: raise ValueError("decision must be approved or rejected")
                 with connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
                     permission=rowdict(db.execute("SELECT * FROM permissions WHERE id=? AND status='pending'",(permission_id,)).fetchone())
                     if not permission: raise ValueError("Pending permission request not found")
                     if decision=="approved":
                         if not permission["scope"].strip() or not https_evidence(permission["evidence_url"]): raise ValueError("Add an https evidence URL and scope before approving rights")
                         if permission["expires_at"] and not permission_is_active({**permission,"status":"approved"}): raise ValueError("Permission expiry must be in the future")
+                    auto_cut = decision=="approved" and d.get("auto_cut") is True
+                    if auto_cut:
+                        if not permission["asset_id"] or permission["source_id"]:
+                            raise ValueError("Automatic cuts require a standalone upload.")
+                        db.execute("INSERT INTO auto_edits(permission_id) VALUES(?)",(permission_id,))
+                        for kind in (["transcribe_asset"] if speech_model_ready() else []) + ["detect_moments"]:
+                            payload = {"asset_id":permission["asset_id"],"auto_permission":permission_id}
+                            add_record("tasks",{"kind":kind,"payload":json.dumps(payload),"result":"{}",
+                                       "status":"queued","error":"","updated_at":now()},db)
                     db.execute("UPDATE permissions SET status=?,decided_at=? WHERE id=?",(decision,now(),permission_id))
                     if permission["source_id"]:
                         db.execute("UPDATE sources SET authorized=? WHERE id=?",(int(source_has_active_permission(permission["source_id"],db)),permission["source_id"]))
-                if decision=="approved" and permission["asset_id"]:
+                if decision=="approved" and permission["asset_id"] and not auto_cut:
                     accepted_campaigns=[]
                     if permission["source_id"]:
                         with connect() as db: accepted_campaigns=[row["id"] for row in db.execute("SELECT id FROM campaigns WHERE source_id=? AND status='accepted'",(permission["source_id"],)).fetchall()]
@@ -1642,10 +2245,13 @@ class Handler(BaseHTTPRequestHandler):
                 valid,msg=check_video(target)
                 if not valid: target.unlink(missing_ok=True); raise ValueError(msg)
                 metadata=probe_media(target)
+                metadata["sha256"]=sourcing.digest(target)
                 permission=None
                 try:
                     permission=add_record("permissions",{"source_id":None,"asset_id":safe,"rights_basis":basis,"scope":scope,"evidence_url":evidence,"expires_at":expires_at,"status":"pending","decided_at":""})
                     with connect() as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        sourcing.unique_file(db,metadata["sha256"])
                         db.execute("INSERT INTO media_assets(asset_id,metadata,validation_status,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET metadata=excluded.metadata,validation_status=excluded.validation_status,updated_at=excluded.updated_at",(safe,json.dumps(metadata,separators=(",",":")),"validated",now(),now()))
                 except Exception:
                     if permission:
@@ -1658,8 +2264,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not clip: raise ValueError("Clip not found")
                 if not active_asset_permission(Path(clip["source_path"]).name): raise PermissionError("Rendering blocked until an active, approved rights record is available")
                 if clip.get("campaign_id") and (not campaign_is_accepted(clip["campaign_id"]) or not active_campaign_asset_permission(Path(clip["source_path"]).name,clip["campaign_id"])): raise PermissionError("Campaign rendering blocked: accepted campaign and active source-linked asset permission are required")
-                with connect() as db: db.execute("UPDATE clips SET status='queued',error='' WHERE id=?",(clip_id,))
-                task=enqueue_task("render_clip",{"clip_id":clip_id})
+                with connect() as db:
+                    if not db.execute("UPDATE clips SET status='queued',quality='pending',error='' WHERE id=? AND status NOT IN ('approved','queued')",(clip_id,)).rowcount:
+                        raise ValueError("This clip is already approved or queued")
+                    task=add_record("tasks",{"kind":"render_clip","payload":json.dumps({"clip_id":clip_id}),
+                        "result":"{}","status":"queued","error":"","updated_at":now()},db)
                 self.send_json({"task_id":task["id"],"status":"queued","clip_id":clip_id},202); return
             if path.startswith("/api/clips/") and path.endswith("/approve"):
                 clip_id=path.split("/")[3]
@@ -1667,49 +2276,25 @@ class Handler(BaseHTTPRequestHandler):
                     clip=rowdict(db.execute("SELECT source_path,campaign_id FROM clips WHERE id=?",(clip_id,)).fetchone())
                     if not clip or not active_asset_permission(Path(clip["source_path"]).name): raise PermissionError("Clip approval blocked: an active, approved rights record is required")
                     if clip.get("campaign_id") and (not campaign_is_accepted(clip["campaign_id"],db) or not active_campaign_asset_permission(Path(clip["source_path"]).name,clip["campaign_id"],db)): raise PermissionError("Campaign clip approval blocked: campaign and source-linked rights must remain active")
-                    cur=db.execute("UPDATE clips SET status='approved' WHERE id=? AND quality='passed' AND output_path!=''",(clip_id,))
+                    cur=db.execute("UPDATE clips SET status='approved' WHERE id=? AND quality='passed' AND status='needs_review' AND output_path!=''",(clip_id,))
                     if cur.rowcount==0: raise ValueError("Clip must be rendered and quality checked before approval")
                 self.send_json({"status":"approved","id":clip_id}); return
             if path == "/api/connections/youtube/check":
                 self.send_json(youtube_connection.check(len(self.auth_token()) >= 32)); return
             if path == "/api/distribution-requests":
-                data = self.read_json()
-                clip_id = required(data, "clip_id", 80)
-                permission_id = required(data, "permission_id", 80)
-                platform = required(data, "platform", 20)
-                if platform not in DISTRIBUTION_PLATFORMS:
-                    raise ValueError("Choose a supported destination platform.")
-                if data.get("scope_confirmed") is not True:
-                    raise ValueError("Review the grant and confirm it covers this destination.")
-                raw_time = validate_expiry(required(data, "scheduled_at", 80))
-                scheduled_at = datetime.fromisoformat(raw_time.replace("Z", "+00:00")).astimezone(timezone.utc)
-                if scheduled_at <= datetime.now(timezone.utc):
-                    raise ValueError("Choose a publishing time in the future.")
-                with connect() as db:
-                    db.execute("BEGIN IMMEDIATE")
-                    clip = db.execute("SELECT * FROM clips WHERE id=?", (clip_id,)).fetchone()
-                    if not clip:
-                        self.send_json({"error": "Clip not found."}, 404); return
-                    permission = db.execute("SELECT * FROM permissions WHERE id=?", (permission_id,)).fetchone()
-                    reason = distribution_block_reason(db, clip, permission, platform, scheduled_at)
-                    if reason:
-                        raise PermissionError(reason)
-                    existing = db.execute("SELECT * FROM distribution_requests WHERE clip_id=? AND platform=?", (clip_id, platform)).fetchone()
-                    if existing and not existing["cancelled_at"]:
-                        self.send_json({"error": "This clip already has a request for this platform. Cancel it before rescheduling."}, 409); return
-                    stamp = scheduled_at.isoformat()
-                    if existing:
-                        request_id = existing["id"]
-                        db.execute("UPDATE distribution_requests SET permission_id=?,scheduled_at=?,cancelled_at=NULL WHERE id=?", (permission_id, stamp, request_id))
-                    else:
-                        request_id = add_record("distribution_requests", {
-                            "clip_id": clip_id, "permission_id": permission_id, "platform": platform, "scheduled_at": stamp,
-                        }, db)["id"]
-                    result = distribution_request_view(db, db.execute("SELECT * FROM distribution_requests WHERE id=?", (request_id,)).fetchone())
-                self.send_json(result, 200 if existing else 201); return
+                try:
+                    result, code = save_distribution(self.read_json())
+                except FileExistsError as exc:
+                    self.send_json({"error":str(exc)},409); return
+                self.send_json(result,code); return
             match = re.fullmatch(r"/api/distribution-requests/([^/]+)/cancel", path)
             if match:
                 with connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    dispatch = db.execute("SELECT state FROM dispatches WHERE request_id=?", (match[1],)).fetchone()
+                    if dispatch and dispatch["state"] not in ("scheduled", "paused"):
+                        self.send_json({"error":"Already handed off. Verify the post with the provider."},409); return
+                    db.execute("DELETE FROM dispatches WHERE request_id=?", (match[1],))
                     request = db.execute("UPDATE distribution_requests SET cancelled_at=COALESCE(cancelled_at,?) WHERE id=? RETURNING *", (now(), match[1])).fetchone()
                     if not request:
                         self.send_json({"error": "Publishing request not found."}, 404); return
@@ -1807,6 +2392,13 @@ def main():
     init_db()
     server=ThreadingHTTPServer((host,port),Handler)
     start_background_worker()
+    with connect() as db:
+        db.execute("UPDATE dispatches SET state='unconfirmed' WHERE state='sending'")
+    if os.getenv("CLIPIT_ANALYTICS")=="1" and len(os.getenv("CLIPIT_AUTH_TOKEN",""))>=32:
+        threading.Thread(target=insights.worker,args=(connect,),daemon=True).start()
+    threading.Thread(target=publishing_worker, name="clipit-delivery", daemon=True).start()
+    if os.getenv("CLIPIT_RESEARCH","1")=="1":
+        threading.Thread(target=seo.worker,args=(connect,),daemon=True).start()
     start_discovery_scheduler()
     print(f"CLIPIT LIVE listening on http://{host}:{port}; local data: {DATA_DIR}",flush=True)
     server.serve_forever()

@@ -17,3 +17,4 @@ data/
 *.token
 *secrets*.json
 *tokens*.json
+node_modules/

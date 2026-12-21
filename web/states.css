@@ -1,0 +1,64 @@
+/* Shared action states. Keep keyboard outlines clear of sticky navigation. */
+:where(a,button,summary,input,select,textarea,video,[tabindex]) {
+  scroll-margin-block: 96px;
+}
+body :is(a,button,summary,input,select,textarea,video,[tabindex]):focus-visible,
+body [tabindex="-1"]:focus {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--bg);
+}
+body .drop-zone:focus-within {border-color:var(--accent)}
+body :is(input[type=checkbox],input[type=radio]) {accent-color:var(--accent)}
+body :is(button,input,select,textarea):disabled {
+  cursor: not-allowed;
+  color: #babfc9;
+  background: #25282e;
+  border-color: #464b55;
+  opacity: 1;
+  transform: none;
+  filter:none;
+}
+body option:disabled {color:#adb2be}
+body button[aria-busy=true] {cursor:progress;color:var(--accent)}
+body :is(input,select,textarea):user-invalid {border-color:#ff997f}
+@media (hover:hover) {
+  body :is(.button,.icon-button,.text-button,summary):not(:disabled):hover {
+    transform:none;filter:brightness(1.12);box-shadow:inset 0 0 0 1px var(--accent);
+  }
+  body a[href]:not(.button,.brand,.nav-link):hover {text-decoration:underline;text-underline-offset:3px}
+  body :is(select,textarea,input):not(:disabled):hover,.drop-zone:hover {border-color:#98a692}
+}
+body button:enabled:active {filter:brightness(.88)}
+.feedback,.action-note,.workspace-notice {line-height:1.55;overflow-wrap:anywhere}
+.feedback,.action-note {grid-column:1/-1;font-size:13px;margin:8px 0;color:var(--muted)}
+.feedback:empty {display:none}
+.feedback[data-tone=success] {color:var(--accent)}
+.feedback[data-tone=error],.workspace-notice[data-tone=error] {color:#ffb19d}
+.workspace-notice {
+  display:flex;align-items:center;gap:12px;justify-content:space-between;
+  padding:12px 16px;margin:12px 0;background:var(--panel);border:1px solid var(--line);
+  border-radius:12px;color:var(--muted);
+}
+.workspace-notice[data-tone=error] {border-color:#924e46}
+.workspace-notice button {flex:none}
+.empty-guide {grid-column:1/-1;padding:18px;border:1px dashed #464b55;border-radius:12px;color:var(--muted);line-height:1.55}
+.empty-guide strong {display:block;color:var(--ink);margin-bottom:4px}
+.stack-list:empty:after {content:none}
+body .toast {max-width:min(460px,92vw);width:max-content;line-height:1.5;overflow-wrap:anywhere;bottom:calc(22px + env(safe-area-inset-bottom));border:1px solid #647c4b}
+body .toast[data-tone=error] {background:#421f21;border-color:#c17466;color:#ffe2dd}
+.skip-content {position:fixed;left:16px;top:12px;padding:12px;background:var(--panel);color:var(--accent);z-index:30}
+.skip-content:not(:focus) {clip-path:inset(100%);pointer-events:none}
+body .auth-gate {overflow:auto}
+body .destinations label:has(input:focus-visible) {outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:760px) {
+  body .toast {bottom:calc(88px + env(safe-area-inset-bottom))}
+  .workspace-notice {flex-wrap:wrap}
+  body .button,body .icon-button {min-height:40px}
+}
+@media(prefers-reduced-motion:reduce) {
+  *,*::before,*::after {scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}
+.original label.inline-confirm {display:flex;align-items:flex-start;gap:8px}
+.original label.inline-confirm input {width:auto;flex:none}
+#feed-note:empty {display:none}

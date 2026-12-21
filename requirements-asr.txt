@@ -1,2 +1,5 @@
 # Optional free, local CPU speech recognition for automatic caption drafts.
 faster-whisper==1.1.1
+# faster-whisper 1.1.1 calls av.open(metadata_errors=...), removed in PyAV 19.
+av==14.2.0
+requests

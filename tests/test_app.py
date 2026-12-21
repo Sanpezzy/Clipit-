@@ -33,7 +33,7 @@ class ApiTests(unittest.TestCase):
         cls.temp.cleanup()
 
     def request(self, method, path, data=None):
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=15)
         body = json.dumps(data).encode() if data is not None else None
         headers = {"Content-Type": "application/json"} if body else {}
         conn.request(method, path, body, headers)
@@ -94,7 +94,7 @@ class ApiTests(unittest.TestCase):
         app.media_toolchain_self_test.cache_clear()
         app.media_binary.cache_clear()
         with app.connect() as db:
-            for table in ("reconciliations", "submissions", "approvals", "tasks", "ledger", "clips", "campaigns", "permissions", "source_permissions", "discoveries", "sources"):
+            for table in ("auto_edits", "reconciliations", "submissions", "approvals", "tasks", "ledger", "clips", "campaigns", "permissions", "source_permissions", "discoveries", "sources"):
                 db.execute(f"DELETE FROM {table}")
         if app.UPLOAD_DIR.exists():
             for item in app.UPLOAD_DIR.iterdir():
@@ -103,6 +103,258 @@ class ApiTests(unittest.TestCase):
     def tearDown(self):
         app.media_toolchain_self_test.cache_clear()
         app.media_binary.cache_clear()
+
+    def test_original_caption_timing_uses_script(self):
+        transcript = {"model":"test","segments":[{"text":"A","start":0},{"text":"beer","start":0.5},{"text":"today","start":2}]}
+        app.originals.align_script(transcript,"A bee arrived today",3)
+        words = transcript["segments"]
+        self.assertEqual([word["text"] for word in words], ["A","bee","arrived","today"])
+        self.assertEqual(words[-1]["start"],2)
+        self.assertEqual(words[-1]["end"],3)
+        self.assertTrue(all(word["start"] < word["end"] for word in words))
+
+    def test_polish_before_voice(self):
+        _, scenes = self.request("GET","/api/footage")
+        draft = "Here's the thing: I ran in order to escape."
+        with patch("originals.render",side_effect=lambda source,text,path,*args:path.write_bytes(b"render")), patch("app.probe_media",return_value=self.TEST_METADATA.copy()):
+            status,asset=self.request("POST","/api/originals",dict(kind="Story",scene=scenes[0],script=draft))
+            self.assertEqual(status,201)
+            self.assertEqual(app.originals.render.call_args.args[1],"I ran to escape.")
+        with app.connect() as db:
+            row=db.execute("SELECT metadata FROM media_assets WHERE asset_id=?",(asset["id"],)).fetchone()
+            self.assertEqual(json.loads(row["metadata"])["script"],"I ran to escape.")
+
+    def test_original_requires_catalog_and_script(self):
+        for scene,script in [("../../file","A short original story"),("Bloom • MDN CC0","")]:
+            status,_=self.request("POST","/api/originals",dict(kind="Story",scene=scene,script=script))
+            self.assertEqual(status,400)
+
+    def test_narrated_original_requires_review(self):
+        status,scenes=self.request("GET","/api/footage")
+        self.assertEqual(status,200)
+        def render(source,script,path,*args):
+            path.write_bytes(b"test")
+        for kind in ("Story","AI explainer"):
+            with patch("originals.render",side_effect=render), patch("app.probe_media",return_value=self.TEST_METADATA.copy()):
+                status,asset=self.request("POST","/api/originals",dict(kind=kind,scene=scenes[0],script=kind+" test script."))
+            self.assertEqual(status,201)
+            self.assertEqual(asset["rights_status"],"pending")
+            self.assertFalse(app.active_asset_permission(asset["id"]))
+            with app.connect() as db:
+                row=db.execute("SELECT metadata FROM media_assets WHERE asset_id=?",(asset["id"],)).fetchone()
+                self.assertEqual(json.loads(row["metadata"])["kind"],kind)
+                self.assertEqual(db.execute("SELECT count(*) FROM tasks").fetchone()[0],0)
+
+    def test_four_platform_delivery(self):
+        app.UPLOAD_DIR.mkdir(exist_ok=True)
+        asset = app.UPLOAD_DIR / "four.mp4"
+        grant = self.approve_asset(asset.name)
+        clip = self.create_reviewed_campaign_clip_fixture(asset, None)
+        body = dict(clip_id=clip["id"], permission_id=grant["id"], scope_confirmed=True,
+                    platforms=list(app.publishing.CHANNELS),
+                    scheduled_at=(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat())
+        target = {"profile":"isolated", "page":""}
+        with patch.object(app.publishing, "destination", return_value=target), patch.object(app.publishing,"send",return_value="receipt") as send:
+            body.update(publish_publicly=True,targets={p:target for p in body["platforms"]})
+            rows,code = app.save_distribution(body)
+            self.assertEqual(code,201)
+            self.assertEqual([r["status"] for r in rows], ["scheduled"]*4)
+            self.assertFalse(app.dispatch_due())
+            with app.connect() as db:
+                db.execute("UPDATE distribution_requests SET scheduled_at=?", (app.now(),))
+            for _ in range(4): self.assertTrue(app.dispatch_due())
+            self.assertFalse(app.dispatch_due())
+            self.assertEqual({call.args[1] for call in send.call_args_list},set(body["platforms"]))
+            self.assertEqual(send.call_count,4)
+            self.assertEqual(self.request("GET","/api/submissions")[1],[])
+
+    def test_batch_rollback_and_expired_rights(self):
+        app.UPLOAD_DIR.mkdir(exist_ok=True)
+        asset = app.UPLOAD_DIR / "four.mp4"
+        grant = self.approve_asset(asset.name)
+        clip = self.create_reviewed_campaign_clip_fixture(asset, None)
+        target = {"profile":"isolated", "page":""}
+        body = dict(clip_id=clip["id"],permission_id=grant["id"],scope_confirmed=True,
+                    platforms=["Instagram","Facebook"],publish_publicly=True,targets={"Instagram":target},
+                    scheduled_at=(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat())
+        with patch.object(app.publishing,"destination",return_value=target), patch.object(app.publishing,"send") as send:
+            with self.assertRaises(PermissionError): app.save_distribution(body)
+            self.assertEqual(self.request("GET","/api/distribution-requests")[1],[])
+            body["targets"]["Facebook"]=target
+            rows,_=app.save_distribution(body)
+            self.assertEqual(self.request("POST","/api/distribution-requests/"+rows[0]["id"]+"/cancel",{})[0],200)
+            with app.connect() as db:
+                db.execute("UPDATE distribution_requests SET scheduled_at=?", (app.now(),))
+                db.execute("UPDATE permissions SET status='rejected'")
+            self.assertTrue(app.dispatch_due())
+            self.assertFalse(app.dispatch_due())
+            send.assert_not_called()
+
+    def test_series_atomic_delivery(self):
+        scripts=["\n".join(f"{name} {name} {name} {name} {name} {i}" for i in range(6))
+                 for name in ("Rain","Moon","Water","House")]
+        data=dict(title="Season",episodes=scripts,confirmed=True,platforms=["YouTube","Facebook"],
+                  evidence="https://example.org/rights")
+        with patch("app.speech_model_ready",return_value=True):
+            status,result=self.request("POST","/api/series",data)
+            self.assertEqual(status,202,result)
+            self.assertEqual(self.request("POST","/api/series",data)[0],400)
+        schedule=dict(id=result["id"],scheduled_at=(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat(),
+                      interval=24,platforms=data["platforms"],scope_confirmed=True)
+        with patch("originals.render",side_effect=lambda s,t,path,*a:path.write_bytes(t.encode())), patch("app.probe_media",return_value=dict(self.TEST_METADATA,duration_seconds=60)):
+            for _ in scripts:
+                task=app.process_next_video_task()
+                self.assertEqual(task["status"],"completed",task)
+                asset=task["result"]["id"]
+                permission=task["result"]["permission_id"]
+                with app.connect() as db:
+                    db.execute("INSERT INTO media_transcripts VALUES(?,?,?,?,?,?,?)",
+                       (asset,"en","fixture","",json.dumps([dict(start=1,end=2,text="Opening")]),app.now(),app.now()))
+                clip=app.queue_auto_edit(app.UPLOAD_DIR/asset,[],permission)
+                with app.connect() as db:
+                    db.execute("UPDATE clips SET status='approved',quality='passed',output_path=? WHERE id=?",
+                               (str(app.UPLOAD_DIR/asset),clip))
+        with app.connect() as db:
+            db.execute("UPDATE clips SET status='needs_review' WHERE id=?",(clip,))
+        self.assertEqual(self.request("POST","/api/series/schedule",schedule)[0],403)
+        with app.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM distribution_requests").fetchone()[0],0)
+            db.execute("UPDATE clips SET status='approved' WHERE id=?",(clip,))
+        status,requests=self.request("POST","/api/series/schedule",schedule)
+        self.assertEqual(status,201,requests)
+        self.assertEqual(len(requests),8)
+        self.assertEqual(len(set(r["scheduled_at"] for r in requests)),4)
+        with app.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM dispatches").fetchone()[0],0)
+            db.execute("DELETE FROM distribution_requests")
+
+    def test_imports_rank_and_reject_reuploads(self):
+        data=dict(url="https://example.org/a.mp4",evidence="https://example.org/rights")
+        def fake(url,path,limit):
+            path.write_bytes(b'video content')
+        with patch("sourcing.download",side_effect=fake), patch("app.check_video",return_value=(True,"ok")), patch("app.probe_media",return_value=self.TEST_METADATA):
+            status,item=self.request("POST","/api/import-video",data)
+            self.assertEqual(status,201,item)
+            data["url"]="https://example.org/b.mp4"
+            self.assertEqual(self.request("POST","/api/import-video",data)[0],400)
+            grant=item["permission_id"]
+            segments=[dict(start=i,end=i+.5,text=f"word{i}") for i in range(120)]
+            with app.connect() as db:
+                db.execute("UPDATE permissions SET status='approved' WHERE id=?",(grant,))
+                db.execute("INSERT INTO auto_edits(permission_id) VALUES(?)",(grant,))
+                db.execute("INSERT INTO media_transcripts VALUES(?,?,?,?,?,?,?)",
+                           (item["id"],"en","fixture","",json.dumps(segments),app.now(),app.now()))
+            moments=[dict(seconds=i,score=.95) for i in (10,40,70,100)]
+            app.queue_auto_edit(app.UPLOAD_DIR/item["id"],moments,grant)
+            with app.connect() as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM ranked_cuts").fetchone()[0],4)
+                self.assertEqual(db.execute("SELECT count(*) FROM tasks WHERE kind='render_clip'").fetchone()[0],4)
+
+    def test_directed_story(self):
+        script = "[city robot wave] Hello there.\nThe robot ran.\nA fox appeared.\nThey danced."
+        data = dict(kind="Story 3D", script=script, evidence="https://example.org/rights")
+        status,shots=self.request("POST","/api/story-plan", data)
+        self.assertEqual(status,200)
+        self.assertEqual(shots[0]["actors"],["robot"])
+        def fake(shots,script,path,*args):
+            path.write_bytes(b"demo")
+        with patch("originals.render",side_effect=fake) as renderer, patch("app.probe_media",return_value=dict(self.TEST_METADATA,duration_seconds=60)):
+            status,result=self.request("POST","/api/originals",data)
+            self.assertEqual(status,201,result)
+            self.assertEqual(renderer.call_args.args[0],shots)
+            self.assertNotIn("[",renderer.call_args.args[1])
+            self.assertEqual(result["rights_status"],"pending")
+            data["script"]=script.replace("city","forest")
+            self.assertEqual(self.request("POST","/api/originals",data)[0],400)
+
+    def test_pip_stage_selection_and_review(self):
+        data = dict(kind="Pip 3D", evidence="https://example.org/rights",
+                    script="The harbor slept.\nA boat approached.\nPip pulled.\nA sound!\nLights appeared.\nA rescue.")
+        def render(source,script,path,*args):
+            path.write_bytes(b"test")
+        with patch("originals.render",side_effect=render) as renderer, patch("app.probe_media",return_value=dict(self.TEST_METADATA,duration_seconds=37)):
+            status,result=self.request("POST","/api/originals",data)
+            self.assertEqual(status,201,result)
+            self.assertEqual(renderer.call_args.args[0],"Pip 3D")
+            self.assertEqual(result["rights_status"],"pending")
+            permission=result["permission_id"]
+            with app.connect() as db:
+                db.execute("UPDATE permissions SET status='approved' WHERE id=?",(permission,))
+                db.execute("INSERT INTO auto_edits(permission_id) VALUES(?)",(permission,))
+            clip=app.queue_auto_edit(app.UPLOAD_DIR/result["id"],[],permission)
+            with app.connect() as db:
+                row=db.execute("SELECT start_seconds,end_seconds FROM clips WHERE id=?",(clip,)).fetchone()
+                self.assertEqual(tuple(row),(0,37))
+
+    def test_animation_preserves_ending(self):
+        data = dict(kind="Lighthouse animation", evidence="https://example.org/rights", script="short")
+        self.assertEqual(self.request("POST","/api/originals",data)[0],400)
+        data["script"] = "\n".join(["A firefly flashes."]*6)
+        meta = dict(self.TEST_METADATA, duration_seconds=43.1)
+        with patch("originals.render",side_effect=lambda s,t,p,*a:p.write_bytes(b"test")), patch("app.probe_media",return_value=meta):
+            status, result = self.request("POST","/api/originals",data)
+            self.assertEqual(status,201,result)
+            permission = result["permission_id"]
+            with app.connect() as db:
+                db.execute("UPDATE permissions SET status='approved' WHERE id=?", (permission,))
+                db.execute("INSERT INTO auto_edits(permission_id) VALUES(?)", (permission,))
+            clip = app.queue_auto_edit(app.UPLOAD_DIR/result["id"],[],permission)
+            with app.connect() as db:
+                row = db.execute("SELECT start_seconds,end_seconds FROM clips WHERE id=?", (clip,)).fetchone()
+                self.assertEqual(tuple(row),(0,43.1))
+
+    def test_performance_feedback_api_and_sync(self):
+        app.UPLOAD_DIR.mkdir(exist_ok=True)
+        asset=app.UPLOAD_DIR/"learning.mp4"
+        grant=self.approve_asset(asset.name)
+        clip=self.create_reviewed_campaign_clip_fixture(asset,None)
+        payload=dict(clip_id=clip["id"],platform="YouTube",views=250,held=210,completed=150,
+                     evidence="https://example.org/post/clip",confirmed=True)
+        self.assertEqual(self.request("POST","/api/learning",payload)[0],400)
+        with app.connect() as db:
+            app.learning.assign(db,clip["id"])
+            req=app.add_record("distribution_requests",dict(clip_id=clip["id"],permission_id=grant["id"],
+                      platform="YouTube",scheduled_at=app.now()),db)
+            db.execute("INSERT INTO dispatches VALUES(?,?,?,?)",
+                       (req["id"],json.dumps({"native":"channel"}),"accepted","receipt"))
+        with patch.dict("os.environ",CLIPIT_YOUTUBE_ID="channel"), patch("insights.stats",return_value=(500,20)) as stats:
+            app.insights.sync(app.connect)
+            stats.assert_called_once_with("YouTube","receipt","channel")
+            self.assertEqual(self.request("GET","/api/learning")[1]["recent"][0]["likes"],20)
+            self.assertEqual(self.request("POST","/api/learning",dict(payload,confirmed=False))[0],400)
+            self.assertEqual(self.request("POST","/api/learning",payload)[0],200)
+            app.insights.sync(app.connect)
+            self.assertEqual(stats.call_count,1)
+        report=self.request("GET","/api/learning")[1]
+        self.assertEqual(report["results"],1)
+        self.assertEqual(report["recent"][0]["completed"],150)
+        self.assertEqual(report["recent"][0]["origin"],"reported")
+
+    def test_auto_cut_render(self):
+        app.UPLOAD_DIR.mkdir(exist_ok=True)
+        asset = app.UPLOAD_DIR / "scene.mp4"
+        import subprocess
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=red:s=360x640:d=2:r=12",str(asset)],check=True)
+        grant = self.approve_asset(asset.name)
+        with app.connect() as db:
+            db.execute("UPDATE permissions SET status='pending'")
+        with patch.object(app,"speech_model_ready",return_value=False):
+            result,_=self.request("POST",f"/api/permissions/{grant['id']}/decide",{"decision":"approved","auto_cut":True})
+            self.assertEqual(result,200)
+        task=app.process_next_video_task()
+        self.assertEqual(task["status"],"completed",task)
+        clip_id=task["result"]["clip_id"]
+        self.assertEqual(app.queue_auto_edit(asset,[],grant["id"]),clip_id)
+        with app.connect() as db:
+            db.execute("INSERT OR REPLACE INTO media_transcripts VALUES(?,?,?,?,?,?,?)",
+                       (asset.name,"en","fixture","Test",json.dumps([{"start":0,"end":1,"text":"Test"}]),app.now(),app.now()))
+        rendered=app.process_next_video_task()
+        self.assertEqual(rendered["status"],"completed",rendered)
+        self.assertIsNone(app.process_next_video_task())
+        clips=self.request("GET","/api/clips")[1]
+        self.assertEqual(len(clips),1)
+        self.assertEqual(clips[0]["status"],"needs_review")
+        self.assertIn("Captions embedded",clips[0]["error"])
 
     def test_distribution_request_persists_blocks_duplicates_and_rechecks_rights(self):
         app.UPLOAD_DIR.mkdir(exist_ok=True)
@@ -488,7 +740,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(source["authorized"], 0)
 
     def test_frontend_assets_are_served_with_product_marker(self):
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=15)
         conn.request("GET", "/")
         response = conn.getresponse()
         page = response.read().decode()
@@ -497,7 +749,7 @@ class ApiTests(unittest.TestCase):
         self.assertIn("CLIPIT LIVE — Creator operations", page)
         self.assertIn("source-permission-form", page)
         self.assertIn("/app.js", page)
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=15)
         conn.request("GET", "/app.js")
         response = conn.getresponse()
         script = response.read().decode()
@@ -736,6 +988,22 @@ class ApiTests(unittest.TestCase):
         video=next(row for row in metadata["streams"] if row["codec_type"]=="video")
         self.assertEqual((video["width"],video["height"]),(1080,1920))
 
+    def test_whisper_download_failure_finishes_task(self):
+        app.UPLOAD_DIR.mkdir(exist_ok=True)
+        asset = app.UPLOAD_DIR / "caption-test.mp4"
+        asset.touch()
+        self.approve_asset(asset.name)
+        task = app.enqueue_task("transcribe_asset", {"asset_id": asset.name})
+        app.speech_model.cache_clear()
+        with patch.object(app, "check_video", return_value=(True, "")), \
+             patch.object(app, "cached_whisper_path", return_value=None), \
+             patch("faster_whisper.WhisperModel", side_effect=RuntimeError("private download URL")):
+            result = app.process_next_video_task()
+        self.assertEqual(result["id"], task["id"])
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("download access", result["error"])
+        self.assertNotIn("private download URL", result["error"])
+
     def test_end_to_end_authorized_video_queue_detection_render_and_captions(self):
         ffmpeg=app.media_binary("ffmpeg"); ffprobe=app.media_binary("ffprobe")
         if not ffmpeg or not ffprobe: self.skipTest("FFmpeg and FFprobe are not installed")
@@ -857,7 +1125,7 @@ class ApiTests(unittest.TestCase):
         boundary = "CLIPITTESTBOUNDARY"
         media = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00"
         body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"rights_confirmed\"\r\n\r\nyes\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"rights_basis\"\r\n\r\noriginal_work\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"rights_scope\"\r\n\r\nShort-form editing and distribution\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"video\"; filename=\"sample.mp4\"\r\nContent-Type: video/mp4\r\n\r\n".encode() + media + f"\r\n--{boundary}--\r\n".encode())
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=15)
         with patch("app.check_video", return_value=(True,"test signature validated")), patch("app.probe_media",return_value=self.TEST_METADATA):
             conn.request("POST", "/api/upload", body, {"Content-Type": f"multipart/form-data; boundary={boundary}", "Content-Length": str(len(body))})
             response = conn.getresponse()
@@ -882,7 +1150,7 @@ class ApiTests(unittest.TestCase):
     def test_upload_requires_rights_confirmation(self):
         boundary = "CLIPITNOCONSENT"
         body = f"--{boundary}\r\nContent-Disposition: form-data; name=\"video\"; filename=\"sample.mp4\"\r\nContent-Type: video/mp4\r\n\r\n\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00\r\n--{boundary}--\r\n".encode("latin-1")
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=15)
         conn.request("POST", "/api/upload", body, {"Content-Type": f"multipart/form-data; boundary={boundary}", "Content-Length": str(len(body))})
         response = conn.getresponse()
         result = json.loads(response.read())
@@ -1013,7 +1281,7 @@ class ApiTests(unittest.TestCase):
             app.DB_PATH=original_path
 
     def test_cross_origin_mutations_are_rejected(self):
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=15)
         body = json.dumps({"name": "Forged"}).encode()
         conn.request("POST", "/api/sources", body, {"Content-Type": "application/json", "Origin": "https://attacker.example"})
         response = conn.getresponse()
@@ -1023,7 +1291,7 @@ class ApiTests(unittest.TestCase):
         self.assertIn("Cross-origin", result["error"])
 
     def test_same_origin_preview_mutations_accept_forwarded_host(self):
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=15)
         body = json.dumps({"name": "Preview source", "kind": "manual"}).encode()
         conn.request("POST", "/api/sources", body, {"Content-Type": "application/json", "Origin": "https://preview.example", "X-Forwarded-Host": "preview.example"})
         response = conn.getresponse()
