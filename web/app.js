@@ -30,7 +30,15 @@ async function api(path, options = {}) {
     const reason = response.status === 404 ? '404' : 'expected JSON';
     throw new Error(`CLIPIT cannot reach /api/auth/status (${reason}). Start the Python server from the project root with sh scripts/hosted.sh and route /api/ to it. Then try again.`);
   }
-  const data = type.includes('json') ? await response.json().catch(()=>{throw new Error('The server sent an unreadable response. Refresh to check your changes.');}) : await response.text();
+  if ((response.status === 404 && !type.includes('json')) ||
+      (response.ok && response.status !== 204 && !type.includes('json'))) {
+    const route = path.split('?')[0];
+    const reason = response.status === 404 ? '404' : 'expected JSON';
+    const error = new Error(`API route ${route} failed (${reason}). Check the hosted API mapping and retry.`);
+    error.status = response.status;
+    throw error;
+  }
+  const data = response.status === 204 ? null : type.includes('json') ? await response.json().catch(()=>{throw new Error('The server sent an unreadable response. Refresh to check your changes.');}) : await response.text();
   if (response.status === 401 && path!=='/api/auth/session') {
     signInGate(true);
     $('#auth-error').textContent='Your session expired. Sign in again to resume your work.';
@@ -798,7 +806,7 @@ $('#ledger-form').addEventListener('reset',()=>setTimeout(()=>{$('#ledger-form [
 $$('[data-open-ledger]').forEach(b=>b.addEventListener('click',()=>{$('#ledger-panel').scrollIntoView({behavior:'smooth'});$('#ledger-form input[name="amount_cents"]').focus();}));
 $('#new-approval').addEventListener('click',async()=>{const kind=prompt('Approval type (e.g. rights_exception, licensing, paid_action):');if(!kind)return;const details=prompt('Describe the action and what must be reviewed:');if(!details)return;try{await api('/api/approvals',json({kind,details}));await refresh();toast('Approval request saved as pending.');}catch(e){toast(e.message,true);}});
 $('#add-task').addEventListener('click',async()=>{const kind=prompt('Manual task type (e.g. review_clip, check_source, prepare_submission):');if(!kind)return;try{await api('/api/tasks',json({kind,payload:{created_manually:true}}));await refresh();toast('Manual task recorded. Video tasks are processed by the background worker.');}catch(e){toast(e.message,true);}});
-async function initialize() {
+async function initialize(afterSignIn = false) {
   try {
     workspaceNotice('Checking workspace access…');
     const session=await api('/api/auth/status');
@@ -807,12 +815,14 @@ async function initialize() {
     }
     $('#logout').hidden=!session.required;
     signInGate(session.required&&!session.authenticated);
-    if(session.required&&!session.authenticated){workspaceNotice();$('#health-pill').innerHTML='<i style="background:#e2aa54"></i> Sign in required';return;}
+    if(session.required&&!session.authenticated){
+      if (afterSignIn === true) $('#auth-error').textContent='Sign-in did not persist. Open the preview directly in a new browser tab and sign in there. If this continues, check the hosted owner session.';
+      workspaceNotice();$('#health-pill').innerHTML='<i style="background:#e2aa54"></i> Sign in required';return;}
     setPage(location.hash.slice(1)||'command');
     await refresh();
   } catch(error) { $('#health-pill').textContent='Connection unavailable';workspaceNotice(error.message,true); }
 }
-$('#auth-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('button',event.currentTarget);button.disabled=true;button.textContent='Signing in…';$('#auth-error').textContent='';try{await api('/api/auth/session',json({token:new FormData(event.currentTarget).get('token')}));$('#auth-form').reset();await initialize();if($('#auth-gate').hidden)focusTarget($('.page.active h1'));}catch(error){$('#auth-error').textContent=error.message;$('#auth-form input').focus();}finally{button.disabled=false;button.textContent='Continue';}});
+$('#auth-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('button',event.currentTarget);button.disabled=true;button.textContent='Signing in…';$('#auth-error').textContent='';try{await api('/api/auth/session',json({token:new FormData(event.currentTarget).get('token')}));$('#auth-form').reset();await initialize(true);if($('#auth-gate').hidden)focusTarget($('.page.active h1'));}catch(error){$('#auth-error').textContent=error.message;$('#auth-form input').focus();}finally{button.disabled=false;button.textContent='Continue';}});
 $('#logout').addEventListener('click',async()=>{try{await api('/api/auth/logout',json({}));await initialize();}catch(error){toast(error.message,true);}});
 initialize();
 $('.eyebrow').textContent=new Intl.DateTimeFormat('en-US',{weekday:'long',month:'long',day:'numeric'}).format(new Date()).toUpperCase()+' · LOCAL SESSION';

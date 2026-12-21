@@ -34,6 +34,11 @@ def check(page):
     field.fill("x"*32)
     field.press("Enter")
     expect(page.locator("#auth-error")).to_contain_text("Invalid")
+    page.route("**/api/auth/session", lambda route: route.fulfill(status=204))
+    field.fill(TOKEN)
+    field.press("Enter")
+    expect(page.locator("#auth-error")).to_contain_text("did not persist")
+    page.unroute("**/api/auth/session")
     field.fill(TOKEN)
     field.press("Enter")
     expect(page.locator("#health-pill")).to_contain_text("System online")
@@ -41,6 +46,13 @@ def check(page):
     page.keyboard.press("Tab")
     assert page.evaluate("getComputedStyle(document.activeElement).outlineStyle") != "none"
 
+    for status in (404, 200):
+        page.route("**/api/publishing", lambda route: route.fulfill(status=status,content_type="text/html",body="<html></html>"))
+        page.click("#refresh")
+        expect(page.locator("#workspace-message")).to_contain_text("/api/publishing")
+        page.unroute("**/api/publishing")
+        page.click("#retry-workspace")
+        expect(page.locator("#workspace-notice")).to_be_hidden()
     page.route("**/api/summary", lambda route: route.fulfill(status=503, json={"error":"Try later"}))
     page.click("#refresh")
     expect(page.locator("#workspace-message")).to_contain_text("Try later")
