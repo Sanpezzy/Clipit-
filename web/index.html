@@ -2,34 +2,34 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#090b0e"><title>CLIPIT LIVE — Creator operations</title>
+  <meta name="theme-color" content="#090b0e"><title>Employees HQ — CLIPIT LIVE</title>
   <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/activity.css"><link rel="stylesheet" href="/studio.css"><script src="/studio.js" defer></script><link rel="stylesheet" href="/states.css"><script src="/states.js" defer></script><script src="/app.js" defer></script><script src="/library.js" defer></script><script src="/learning.js" defer></script><script src="/research.js" defer></script>
 </head>
 <body>
   <a class="skip-content" href="#workspace">Skip to current page</a>
   <aside class="sidebar">
-    <a class="brand" href="#command"><span class="brand-mark">C</span><span>CLIPIT <small>LIVE</small></span></a>
+    <a class="brand" href="#hq"><span class="brand-mark">H</span><span>Employees <small>HQ</small></span></a>
     <div class="workspace-label">WORKSPACE <span class="local-dot"></span> LOCAL</div>
     <nav aria-label="Main navigation">
-      <a class="nav-link active" href="#command" data-page="command" data-short="Home"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg></span> Command center</a>
+      <a class="nav-link active" href="#hq" data-page="hq" data-short="HQ"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="6" r="3"/><path d="M5 21v-5a7 6 0 0114 0v5M2 10h3m14 0h3"/></svg></span> Employees HQ</a>
+      <a class="nav-link" href="#command" data-page="command" data-short="CLIPIT"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg></span> CLIPIT Live</a>
       <a class="nav-link" href="#discover" data-page="discover" data-short="Discover"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M16 16l6 6"/></svg></span> Discover</a>
       <a class="nav-link" href="#clips" data-page="clips" data-short="Clips"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v16H3z M10 9l5 3-5 3z"/></svg></span> Clips</a>
       <a class="nav-link" href="#distribution" data-page="distribution" data-short="Share"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M2 10L22 2l-8 20-4-8z M10 14L22 2"/></svg></span> Distribution</a>
       <a class="nav-link" href="#profit" data-page="profit" data-short="Profit"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 20h18 M5 16v-4 M12 16V7 M19 16V3"/></svg></span> Profit</a>
       <a class="nav-link" href="#operations" data-page="operations" data-short="Ops"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6h4m4 0h10M3 18h10m4 0h4 M7 3h4v6H7z M13 15h4v6h-4z"/></svg></span> Operations</a>
-      <a class="nav-link" href="#hq" data-page="hq" data-short="HQ"><span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="6" r="3"/><path d="M5 21v-5a7 6 0 0114 0v5M2 10h3m14 0h3"/></svg></span> Employees HQ</a>
     </nav>
     <div class="side-bottom"><div class="avatar">H</div><div><b>Workspace owner</b><small>Local development</small></div></div>
   </aside>
 
   <main class="main" id="workspace">
-    <header class="topbar"><div class="breadcrumb">CLIPIT LIVE <span>/</span> <b id="page-label">Command center</b></div><div class="top-actions"><span id="health-pill" class="pill"><i></i> Checking system</span><button class="button secondary small" id="logout" hidden>Log out</button><button class="icon-button" id="refresh" aria-label="Refresh">⟳</button></div></header>
+    <header class="topbar"><div class="breadcrumb">Employees HQ <span>/</span> <b id="page-label">Command center</b></div><div class="top-actions"><span id="health-pill" class="pill"><i></i> Checking system</span><button class="button secondary small" id="logout" hidden>Log out</button><button class="icon-button" id="refresh" aria-label="Refresh">⟳</button></div></header>
     <div class="workspace-notice" id="workspace-notice">
       <span id="workspace-message" role="status">Loading workspace…</span>
       <button class="button secondary small" type="button" id="retry-workspace" hidden>Try again</button>
     </div>
-    <section class="page active" id="page-command">
-      <div class="page-heading"><h1>Command center</h1><p class="eyebrow"></p></div>
+    <section class="page" id="page-command">
+      <div class="page-heading"><h1>CLIPIT Live</h1><p class="eyebrow"></p></div>
       <section class="studio" aria-label="Clip production">
         <canvas aria-hidden="true" id="signal"></canvas>
         <div class="studio-copy">
@@ -257,9 +257,13 @@
       <div class="section-row"><div><h2>Payout reconciliation</h2><p>Compare campaign revenue less recorded fees with a recorded payout.</p></div></div><div id="reconciliations-list" class="stack-list"></div>
     </section>
 
-    <section class="page" id="page-hq">
-      <div class="page-heading"><div><p class="eyebrow">WORK &amp; EARNINGS</p><h1>Employees HQ</h1>
+    <section class="page active" id="page-hq">
+      <div class="page-heading"><div><p class="eyebrow">DEPARTMENT 01 / CLIPIT LIVE</p><h1>Employees HQ</h1>
         <p class="subhead">Assign work to software workers and track results through payment.</p></div></div>
+      <article class="panel hq-dept">
+        <div class="panel-head"><div><h2>CLIPIT Live</h2><p>Video production · Short-form editing · Publishing</p></div>
+        <button id="open-clipit" data-jump="command" class="button primary">Open department ↗</button></div>
+      </article>
       <div id="hq-finance" class="hq-money"></div>
       <p class="validation-note">Based on owner-verified ledger entries. Payouts show funds received and are never added to profit.</p>
       <div class="content-grid equal">
@@ -281,6 +285,11 @@
           </div>
         </article>
       </div>
+      <article class="panel hq-board">
+        <div class="panel-head"><div><h2>Paid opportunities</h2><p>Ranked by editing fit and recency. Confirm availability and terms on the original listing.</p></div></div>
+        <p id="hq-checks" role="status">Checking sources…</p>
+        <div class="stack-list" id="hq-leads"></div>
+      </article>
       <div class="section-row"><h2>Job history</h2><button class="button secondary small" id="hq-manual">Add manual task</button></div>
       <div class="stack-list" id="hq-history"></div>
     </section>
@@ -302,10 +311,10 @@
       <div class="content-grid equal"><article class="panel"><div class="panel-head"><div><h2>Connected sources</h2><p>Connection type and recorded permission.</p></div><button class="text-button" data-jump="discover" data-panel="#source-form input[name=name]">Add source →</button></div><div id="ops-sources" class="stack-list compact-list"></div></article><article class="panel"><div class="panel-head"><div><h2>Rights & approvals</h2><p>Rights stay blocked until evidence and scope are reviewed.</p></div><button class="button secondary small" id="new-approval">Request review</button></div><div id="permissions-list" class="stack-list compact-list"></div><div id="ops-source-permissions" class="stack-list compact-list"></div><div id="approvals-list" class="stack-list compact-list"></div></article></div>
       <div class="content-grid equal"><article class="panel"><div class="panel-head"><div><h2>Queue</h2><p>Video tasks run in the local queue; other task records need manual action.</p></div><button class="button secondary small" id="add-task">＋ Add task</button></div><div id="tasks-list" class="stack-list compact-list"></div></article><article class="panel"><div class="panel-head"><div><h2>Fallback & safety</h2><p>Manual paths available in this workspace.</p></div></div><div class="health-row"><span>Emergency/manual upload</span><b class="state-good">Available</b></div><div class="health-row"><span>External publishing</span><b id="delivery-status" class="state-muted">Checking…</b></div><div class="health-row"><span>Rights exceptions</span><b class="state-warn">Approval required</b></div><div class="health-row"><span>Credentials</span><b class="state-muted">Server managed</b></div><button class="button secondary full top-gap" data-jump="clips" data-panel="#upload-form">Open upload workflow</button></article></div>
     </section>
-    <footer class="footer">CLIPIT LIVE <span>·</span> Local development build</footer>
+    <footer class="footer">Employees HQ <span>·</span> Local development build</footer>
   </main>
   <section id="auth-gate" role="dialog" aria-modal="true" class="auth-gate" aria-labelledby="auth-title" hidden>
-    <form id="auth-form" class="auth-card"><span class="brand-mark">C</span><p class="eyebrow">PRIVATE WORKSPACE</p><h1 id="auth-title">Sign in to CLIPIT LIVE</h1><p>Enter the workspace access token configured by the server administrator.</p><label>Access token<input name="token" type="password" autocomplete="current-password" required minlength="32"></label><button class="button primary full">Continue</button><div id="auth-error" class="auth-error" role="alert"></div></form>
+    <form id="auth-form" class="auth-card"><span class="brand-mark">H</span><p class="eyebrow">PRIVATE WORKSPACE</p><h1 id="auth-title">Sign in to Employees HQ</h1><p>Enter the workspace access token configured by the server administrator.</p><label>Access token<input name="token" type="password" autocomplete="current-password" required minlength="32"></label><button class="button primary full">Continue</button><div id="auth-error" class="auth-error" role="alert"></div></form>
   </section>
   <div id="error-toast" class="toast" data-tone="error" role="alert"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

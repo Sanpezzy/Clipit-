@@ -268,7 +268,7 @@ originalsForm.onsubmit = async event => {
 const val = (form, key) => new FormData(form).get(key);
 function setPage(name) {
   const known = ['command','discover','clips','distribution','profit','operations','hq'];
-  if (!known.includes(name)) name='command';
+  if (!known.includes(name)) name='hq';
   $$('.page').forEach(el => el.classList.toggle('active', el.id === `page-${name}`));
   $$('.nav-link').forEach(el => {
     const active = el.dataset.page === name;
@@ -276,7 +276,7 @@ function setPage(name) {
     if (active) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');
   });
-  $('#page-label').textContent = ({command:'Command center',discover:'Discover',clips:'Clips',distribution:'Distribution',profit:'Profit',operations:'Operations',hq:'Employees HQ'})[name];
+  $('#page-label').textContent = ({command:'CLIPIT Live',discover:'Discover',clips:'Clips',distribution:'Distribution',profit:'Profit',operations:'Operations',hq:'Employees HQ'})[name];
   if (name === 'discover' && state.loaded && $('#auth-gate').hidden) loadFootage();
   if (location.hash !== `#${name}`) history.replaceState(null,'',`#${name}`);
   window.scrollTo(0,0);
@@ -286,7 +286,7 @@ function go(name) {
   focusTarget($('.page.active h1'));
 }
 $('.skip-content').onclick=event=>{event.preventDefault();focusTarget($('.page.active h1'));};
-$('.brand').onclick=event=>{event.preventDefault();go('command');};
+$('.brand').onclick=event=>{event.preventDefault();go('hq');};
 function emptyOrCards(el, html) { el.innerHTML = html || ''; }
 function renderMetrics(summary) {
   $('#m-revenue').textContent=money(summary.revenue_cents); $('#m-costs').textContent=money(summary.expenses_cents+summary.fees_cents);
@@ -426,7 +426,34 @@ function updatePolicyButton(){
   b.setAttribute('aria-pressed',String(!!state.autoEdit));
   b.disabled=typeof state.autoEdit!=='boolean';
 }
+function renderLeads(board) {
+  const area=$('#hq-leads');
+  const key=JSON.stringify(board||{});
+  if (area.dataset.version===key) return;
+  area.dataset.version=key;
+  const checks=board?.checks||[], leads=board?.leads||[];
+  $('#hq-checks').textContent=checks.map(c=>{
+    const status=c.error || (c.checked ? c.matches+' matches' : 'Checking…');
+    return c.provider+' · '+status+' · Next check '+date(c.due*1000);
+  }).join('  /  ') || 'No source checks recorded yet.';
+  area.innerHTML=leads.map(l=>`<article class="record-row">
+    <div class="record-main"><h3><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)} ↗</a></h3>
+    <p>${esc(l.provider)} · ${esc(l.pay)} · Listed ${date(l.posted*1000)}</p>
+    <p>${esc(l.brief)}</p></div>
+    <div class="record-actions"><button class="button primary small" data-choice="shortlist" data-lead="${esc(l.id)}">Shortlist</button>
+    <button class="button secondary small" data-choice="dismiss" data-lead="${esc(l.id)}">Dismiss</button></div></article>`).join('') ||
+    '<p class="empty-state">No current matches to review. Only recent listings with stated pay appear here.</p>';
+  $$('[data-lead]',area).forEach(btn=>btn.onclick=()=>busyAction(btn,'Saving…',async()=>{
+    try {
+      const result=await api('/api/hq/leads',json({id:btn.dataset.lead,choice:btn.dataset.choice}));
+      await refresh();
+      toast(result.task_id?'Review added to job history. No application sent.':'Listing dismissed.');
+    } catch(error) {toast(error.message,true);}
+  }));
+}
+
 function renderHQ(summary) {
+  renderLeads(summary.opportunities);
   state.autoEdit=summary.auto_edit;
   updatePolicyButton();
   $('#hq-status').textContent=$('#team-status').textContent;
@@ -437,11 +464,12 @@ function renderHQ(summary) {
     `<div>${name}<strong>${money(value)}</strong></div>`).join('');
   const select=$('#ledger-job');
   const current=select.value;
-  const label=t=>t.kind.replaceAll('_',' ')+' · '+(t.payload?.series?.title||t.payload?.asset_id||date(t.created_at))+' · '+t.id.slice(0,8);
+  const label=t=>t.kind.replaceAll('_',' ')+' · '+(t.payload?.series?.title||t.payload?.title||t.payload?.asset_id||date(t.created_at))+' · '+t.id.slice(0,8);
   const history=state.tasks.map(t=>{
     const totals=summary.jobs?.[t.id];
     const detail=totals?`Profit ${money(totals.profit)} · Received ${money(totals.payout)}`:'No verified transactions';
     return `<article class="record-row"><div class="record-main"><h3>${esc(label(t))}</h3><p>${esc(t.status)} · ${detail}</p>
+      ${t.kind==='review_paid_brief'&&/^https:\/\/(www\.)?(freelancer|remotive)\.com\//.test(t.payload?.url)?`<p><a href="${esc(t.payload.url)}" rel="noopener noreferrer" target="_blank">${esc(t.payload.provider)} ↗</a> · ${esc(t.payload.pay)}</p><p>${esc(t.payload.brief)}</p>`:''}
       ${t.error?`<p>${esc(t.error)}</p>`:''}</div><button class="button secondary small" data-job-entry="${esc(t.id)}">Record transaction</button></article>`;
   }).join('')||'<p class="empty-state">No jobs yet. Add footage or assign a manual task.</p>';
   const box=$('#hq-history');
@@ -903,7 +931,7 @@ async function initialize(afterSignIn = false) {
     if(session.required&&!session.authenticated){
       if (afterSignIn === true) $('#auth-error').textContent='Sign-in did not persist. Open the preview directly in a new browser tab and sign in there. If this continues, check the hosted owner session.';
       workspaceNotice();$('#health-pill').innerHTML='<i style="background:#e2aa54"></i> Sign in required';return;}
-    setPage(location.hash.slice(1) || location.pathname.split('/')[1] || 'command');
+    setPage(location.hash.slice(1) || location.pathname.split('/')[1] || 'hq');
     await refresh();
   } catch(error) { $('#health-pill').textContent='Connection unavailable';workspaceNotice(error.message,true); }
 }

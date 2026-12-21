@@ -41,6 +41,7 @@ import sourcing
 import editing
 import publishing
 import supervisor
+import opportunities
 
 MANAGER = None
 from youtube_connection import YouTubeConnection
@@ -505,7 +506,7 @@ def connect():
 def init_db():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     with connect() as db:
-        db.executescript(SCHEMA + learning.SCHEMA + seo.SCHEMA)
+        db.executescript(SCHEMA + learning.SCHEMA + seo.SCHEMA + opportunities.SCHEMA)
         # Additive migrations preserve records created by earlier CLIPIT LIVE builds.
         ledger_columns = {row[1] for row in db.execute("PRAGMA table_info(ledger)")}
         for name, definition in (
@@ -1452,7 +1453,13 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status); self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body))); self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(body)
+        self.send_header("Cache-Control", "no-store")
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # A navigation can cancel in-flight dashboard polls.
+            self.close_connection = True
 
     def read_json(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -1582,6 +1589,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(rows); return
         if path == "/api/summary":
             with connect() as db:
+                board = opportunities.overview(db)
                 auto_edit = bool(db.execute("SELECT auto_edit FROM hq_policy").fetchone()[0])
                 counts = {t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("sources", "campaigns", "clips", "tasks", "approvals", "permissions")}
                 totals = db.execute("SELECT task_id,kind,record_type,verification,status,SUM(amount_cents) AS cents FROM ledger WHERE amount_cents IS NOT NULL GROUP BY task_id,kind,record_type,verification,status").fetchall()
@@ -1610,7 +1618,7 @@ class Handler(BaseHTTPRequestHandler):
                     amounts["payout"] += cents
                     if task_id: job["payout"] += cents
             revenue = amounts["revenue"]; expense = amounts["expense"]; fees = amounts["fee"]
-            self.send_json({"jobs":jobs,"auto_edit":auto_edit,"supervisor": MANAGER.snapshot() if MANAGER else None, "counts": counts, "revenue_cents": revenue, "expenses_cents": expense, "fees_cents": fees, "profit_cents": revenue-expense-fees, "payouts_cents": amounts["payout"], "pending_payout_cents": pending_payouts, "simulated_revenue_cents": amounts["simulated_revenue"], "simulated_expenses_cents": amounts["simulated_expense"], "simulated_fees_cents": amounts["simulated_fee"], "simulated_payouts_cents": amounts["simulated_payout"], "task_status": {r["status"]: r["n"] for r in health}, "currency": "USD", "note": "Profit includes only evidence-backed actual records in recognized statuses. Legacy, unverified, simulated, and pending amounts are excluded."}); return
+            self.send_json({"opportunities":board,"jobs":jobs,"auto_edit":auto_edit,"supervisor": MANAGER.snapshot() if MANAGER else None, "counts": counts, "revenue_cents": revenue, "expenses_cents": expense, "fees_cents": fees, "profit_cents": revenue-expense-fees, "payouts_cents": amounts["payout"], "pending_payout_cents": pending_payouts, "simulated_revenue_cents": amounts["simulated_revenue"], "simulated_expenses_cents": amounts["simulated_expense"], "simulated_fees_cents": amounts["simulated_fee"], "simulated_payouts_cents": amounts["simulated_payout"], "task_status": {r["status"]: r["n"] for r in health}, "currency": "USD", "note": "Profit includes only evidence-backed actual records in recognized statuses. Legacy, unverified, simulated, and pending amounts are excluded."}); return
         if path == "/api/library/sound":
             name=parse_qs(urlparse(self.path).query).get("name",[""])[0]
             sound=library.effects(DATA_DIR).get(name)
@@ -1752,6 +1760,12 @@ class Handler(BaseHTTPRequestHandler):
                 secure="; Secure" if urlparse(origin or "").scheme=="https" or self.headers.get("X-Forwarded-Proto","").split(",",1)[0].strip().lower()=="https" else ""
                 self.send_response(204); self.send_header("Set-Cookie",f"clipit_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"); self.send_header("Cache-Control","no-store"); self.end_headers(); return
             if path.startswith("/api/") and not self.require_auth(): return
+            if path == "/api/hq/leads":
+                data=self.read_json()
+                with connect() as db:
+                    decision=opportunities.decide(db,required(data,"id",32),required(data,"choice",16),add_record)
+                self.send_json(decision)
+                return
             if path == "/api/hq/policy":
                 enabled = self.read_json().get("auto_edit")
                 if type(enabled) is not bool:
@@ -2460,6 +2474,8 @@ def main():
         starters["Analytics"] = lambda: supervisor.launch("clipit-analytics", insights.worker, connect)
     if os.getenv("CLIPIT_RESEARCH","1")=="1":
         starters["Keyword research"] = lambda: supervisor.launch("clipit-research", seo.worker, connect)
+    if os.getenv("HQ_SCOUT","1")=="1":
+        starters["Paid opportunities"] = lambda: supervisor.launch("hq-scout", opportunities.worker, connect)
     MANAGER = supervisor.Supervisor(starters)
     MANAGER.check()
     supervisor.launch("clipit-supervisor", MANAGER.run)

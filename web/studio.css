@@ -111,3 +111,10 @@
 #page-hq .content-grid {margin-top:18px}
 @media(max-width:900px){.hq-money {grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:690px){.sidebar nav .nav-link{min-width:0}.nav-link::after{font-size:clamp(9px,2.4vw,10px)}}
+.hq-dept {margin-bottom:16px;background:radial-gradient(ellipse at 85% 0,#324923,transparent 60%),var(--panel)}
+.hq-dept .panel-head {margin:0;align-items:center;flex-wrap:wrap;gap:12px}
+.hq-board {margin:18px 0}
+#hq-checks {color:var(--muted);line-height:1.65}
+#hq-leads a,#hq-history a {color:var(--accent);overflow-wrap:anywhere}
+#hq-leads .record-main {overflow-wrap:anywhere}
+.sidebar .brand {font-size:18px}

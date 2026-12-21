@@ -1,0 +1,29 @@
+[Unit]
+Description=Employees HQ and CLIPIT department
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=clipit
+WorkingDirectory=/opt/clipit
+EnvironmentFile=/etc/employees-hq.env
+Environment=CLIPIT_DATA_DIR=/var/lib/employees-hq
+Environment=HF_HUB_OFFLINE=1
+Environment=CLIPIT_HOST=127.0.0.1
+Environment=CLIPIT_PORT=3001
+Environment=HQ_SCOUT=1
+StateDirectory=employees-hq
+StateDirectoryMode=0700
+ExecStartPre=/usr/bin/test -n "${CLIPIT_AUTH_TOKEN}"
+ExecStart=/opt/clipit/.venv/bin/python -u app.py
+Restart=always
+RestartSec=30
+KillMode=control-group
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

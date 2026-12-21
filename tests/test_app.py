@@ -778,7 +778,7 @@ class ApiTests(unittest.TestCase):
         page = response.read().decode()
         conn.close()
         self.assertEqual(response.status, 200)
-        self.assertIn("CLIPIT LIVE — Creator operations", page)
+        self.assertIn("Employees HQ — CLIPIT LIVE", page)
         self.assertIn("source-permission-form", page)
         self.assertIn("/app.js", page)
         conn = HTTPConnection("127.0.0.1", self.port, timeout=15)

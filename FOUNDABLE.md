@@ -73,3 +73,33 @@ and implement these changes against its hosted storage.
 Run `sh scripts/verify-hq.sh` on the Python host with Whisper tiny cached,
 FFmpeg, Chromium, Playwright, Node and the test dependencies installed.
 The script creates temporary test databases. Test payment entries are synthetic.
+
+## Employees HQ as the home page
+
+Open the authenticated dashboard at / or /hq. Department 01 is CLIPIT
+Live at /command. The website must keep its own authentication guard.
+Use the same server and persistent database for the dashboard and supervisor.
+If hosting the UI separately, proxy the authenticated backend over TLS.
+Static hosting alone cannot run the Python scheduler or video pipeline.
+
+On a persistent Linux machine with systemd, install the checkout at
+/opt/clipit under a non-root clipit account. Prepare a Python 3.12 virtual
+environment at .venv with requirements-asr.txt, FFmpeg, FFprobe, fonts and
+cached Whisper weights. Provide CLIPIT_AUTH_TOKEN (at least 32 random
+URL-safe characters) and CLIPIT_LIVE_POSTS=0 in /etc/employees-hq.env
+with permissions 0600. Install deploy/employees-hq.service under
+/etc/systemd/system and run systemctl daemon-reload followed by
+systemctl enable --now employees-hq. Inspect journalctl -u employees-hq.
+The service binds loopback for a TLS reverse proxy. Persist and back up
+/var/lib/employees-hq. A new host starts with an empty database unless
+migrated. Run only one service per database. The Foundable v1 worker is
+separate and only needed for a Foundable-managed queue.
+
+Allow outbound HTTPS to www.freelancer.com and remotive.com. The scout
+checks public video projects every 30 minutes and remote editing jobs
+every six hours. HQ_SCOUT=0 disables it when launching app.py directly.
+Results require stated pay, matching titles and dates within 14 days.
+Inspect provider terms, pay, eligibility and source rights on the listing.
+A shortlist creates an internal review task only. No messages, bids,
+campaign commitments, payment transfers or public posts are authorized by
+shortlisting. Money enters the ledger only through a separate evidence step.

@@ -70,6 +70,24 @@ def check(page):
     page.unroute("**/api/summary")
     page.click("#retry-workspace")
     expect(page.locator("#workspace-notice")).to_be_hidden()
+    expect(page.locator('#page-hq h1')).to_be_visible()
+    def sample_lead(route):
+        summary=route.fetch().json()
+        summary['opportunities']['leads']=[dict(id="example",title="Reels editor",provider="Freelancer",
+            url="https://www.freelancer.com/projects/example",brief="Test brief",pay="USD 90",posted=1)]
+        route.fulfill(json=summary)
+    page.route("**/api/summary",sample_lead)
+    page.click("#refresh")
+    expect(page.locator('#hq-leads')).to_contain_text("Reels editor")
+    page.unroute("**/api/summary")
+    def choose(route):
+        assert route.request.post_data_json==dict(id="example",choice="dismiss")
+        route.fulfill(json={"task_id":None})
+    page.route("**/api/hq/leads",choose)
+    page.click('[data-choice=dismiss]')
+    expect(page.locator('#hq-leads')).to_contain_text("No current matches")
+    page.unroute("**/api/hq/leads")
+    page.click('#open-clipit')
     page.click("#start-video")
     expect(page.locator("#upload-form")).to_be_focused()
     expect(page.locator("#suggest-moments")).to_be_disabled()
@@ -203,6 +221,7 @@ def check(page):
         ('[data-panel="#source-form"]','#source-form'),
     ]:
         page.click('.brand')
+        page.click('#open-clipit')
         page.click("#page-command "+select)
         expect(page.locator(target)).to_be_focused(timeout=2500)
     page.click('#add-campaign-shortcut')
@@ -306,7 +325,7 @@ def exercise_auto_cut(page):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         env=dict(os.environ,CLIPIT_DATA_DIR=folder,CLIPIT_PORT=PORT,CLIPIT_HOST="127.0.0.1",
-                 CLIPIT_AUTH_TOKEN=TOKEN,CLIPIT_LIVE_POSTS="0")
+                 CLIPIT_AUTH_TOKEN=TOKEN,CLIPIT_LIVE_POSTS="0",HQ_SCOUT="0")
         server=subprocess.Popen(["./scripts/start.sh"],cwd=ROOT,env=env,stdout=subprocess.DEVNULL)
         try:
             for _ in range(100):
