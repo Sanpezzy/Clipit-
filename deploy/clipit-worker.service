@@ -1,0 +1,22 @@
+[Unit]
+Description=CLIPIT video worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=clipit
+WorkingDirectory=/opt/clipit
+EnvironmentFile=/etc/clipit-worker.env
+Environment=HF_HUB_OFFLINE=1
+ExecStart=/opt/clipit/.venv/bin/python -u foundable_worker.py
+Restart=on-failure
+RestartSec=30
+KillMode=control-group
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

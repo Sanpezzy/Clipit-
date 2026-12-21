@@ -106,8 +106,10 @@ def dialogue_bounds(window, start, end, beat):
         while right+1 < len(gaps) and gaps[right+1] >= gaps[right]:
             right += 1
         return (gaps[left]+gaps[right])/2 - gaps[i]
+    # Allow a longer lead-in trim when the first spoken word looks mid-sentence.
+    trim = 4 if window[0]["text"].lstrip()[:1].islower() and end-start >= 15 else 1.5
     choices = [j for j,i in enumerate(stops) if i+1 < len(window)
-               and window[i+1]['start'] <= min(start+1.5,beat)]
+               and window[i+1]['start'] <= min(start+trim,beat)]
     if choices:
         start = window[stops[max(choices,key=depth)]+1]['start']
     for i in reversed(stops):

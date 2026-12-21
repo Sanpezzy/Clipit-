@@ -147,3 +147,40 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Foundable worker v1
+
+Run on a separate, supervised Linux service (Python 3.12, FFmpeg with
+libass, libx264, AAC, FFprobe, DejaVu Sans). Use an unprivileged account,
+a private temporary volume with space for the original, remux and outputs,
+and stop the whole process group on shutdown. Install dependencies and
+cache the model once from the repository root.
+
+```sh
+python3 -m pip install -r requirements-asr.txt
+python3 -c 'import app; app.speech_model()'
+python3 foundable_worker.py --health
+```
+
+Health requires the v1 response from clipit-live-2.foundable.app. It does
+not test authentication. Set OPS_WORKER_TOKEN in the service secret store
+to match Foundable. Set CLIPIT_STORAGE_HOSTS to the comma-separated exact
+hostnames used for signed GET and PUT, without spaces, schemes or paths.
+Never put signed URLs or bearer credentials in logs. Restrict network
+egress to the API and trusted storage. Only queue rights-approved inputs.
+
+With an otherwise empty queue, enqueue one authorized sample in Operations.
+Run `python3 foundable_worker.py --once` and check the job record and actual
+uploaded file in Operations. A successful poll can also mean an empty queue.
+For continuous polling run `python3 foundable_worker.py` under a service
+manager. Retry scheduling and final hash verification belong to Foundable.
+
+Use MP4 H.264/AAC for the first trial. The worker remuxes standalone
+MOV/MP4 or Matroska/WebM inputs into MP4, so codecs must be compatible.
+Probe metadata describes this intermediate. Moment detection ranks sound
+and scene changes independently of transcript references. Renders center
+crop to vertical 1080p30, require audio, and burn timed Whisper speech
+by default. Use output.captions = "none" for music-only material.
+The clip caption field is returned as metadata. Batch ranges must be
+disjoint. A batch completes only after all files upload. No social posting
+or campaign submissions are performed by this worker.

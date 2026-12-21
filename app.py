@@ -940,9 +940,9 @@ def speech_model():
         hint = "Check cached weights in .models." if cached else "Check Hugging Face download access and the .models cache."
         raise ValueError(f"Whisper could not load ({type(exc).__name__}). {hint}") from exc
 
-def transcribe_media(source: Path):
+def transcribe_media(source: Path, language=None):
     model=speech_model()
-    rows,info=model.transcribe(str(source),beam_size=5,vad_filter=True,word_timestamps=True)
+    rows,info=model.transcribe(str(source),**({"language":language} if language else {}),beam_size=5,vad_filter=True,word_timestamps=True)
     segments=[]
     for row in rows:
         words=list(getattr(row,"words",[]) or [])
