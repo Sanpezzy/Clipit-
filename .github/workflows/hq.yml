@@ -1,0 +1,28 @@
+name: Employees HQ sourcing
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/hq.yml", "hq_shift.py", "opportunities.py"]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 0,6,12,18 * * *'
+    - cron: '23 1-5,7-11,13-17,19-23 * * *'
+permissions:
+  contents: read
+concurrency: employees-hq-sourcing
+jobs:
+  scout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 hq_shift.py
+        env:
+          HQ_HOURLY: ${{ github.event.schedule == '23 1-5,7-11,13-17,19-23 * * *' && '1' || '0' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-scopes
+          path: public-scopes.json
+          retention-days: 2
