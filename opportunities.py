@@ -1,4 +1,4 @@
-"""Read public job feeds and prepare CLIPIT work briefs. No bids or outbound messages."""
+"""Read public job feeds and prepare department work briefs. No bids or outbound messages."""
 import hashlib
 import json
 import math
@@ -9,8 +9,17 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 SOURCES = {
-    "Freelancer": ("https://www.freelancer.com/api/projects/0.1/projects/active/?query=video%20editing&limit=50", 1800),
-    "Remotive": ("https://remotive.com/api/remote-jobs?search=video%20editor&limit=50", 21600),
+    "Freelancer": ("https://www.freelancer.com/api/projects/0.1/projects/active/?limit=100", 1800),
+    "Remotive": ("https://remotive.com/api/remote-jobs?limit=100", 21600),
+}
+DEPARTMENTS = {
+    r"market research|competitor analysis|data anal": ("Research","sources, sample size and findings","research"),
+    r"copywrit|content writ|blog writ|proofread": ("Copy desk","audience, word count and tone","copywriting"),
+    r"\bseo\b|keyword research": ("Marketing","target market, search intent and metrics","seo"),
+    r"web design|web develop|front.end|wordpress": ("Web","pages, browser support and acceptance tests","playwright"),
+    r"graphic design|logo design|illustrat|motion graphics": ("Design","usage rights, concepts and export formats","design"),
+    r"data entry|virtual assistant|spreadsheet": ("Operations","data access, accuracy checks and turnaround","spreadsheet"),
+    r"video edit|short.form|reels? edit|youtube shorts|tiktok edit|podcast edit": ("Video","footage rights, cuts and delivery formats","video"),
 }
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS hq_checks(
@@ -41,7 +50,8 @@ def parse(provider, data, stamp):
     for row in rows:
         try:
             title = clean(row["title"])
-            if not re.search(r"video edit|short.form|reels? edit|youtube shorts|tiktok edit|podcast edit|motion graphics",title,re.I):
+            assignment = next((value for pattern,value in DEPARTMENTS.items() if re.search(pattern,title,re.I)),None)
+            if not assignment:
                 continue
             if freelance:
                 if row.get("status")!="active" or row.get("selected_bids") or row.get("type") not in ("fixed","hourly"):
@@ -74,10 +84,9 @@ def parse(provider, data, stamp):
                 continue
             if not stamp-14*86400 <= posted <= stamp:
                 continue
-            short = re.search(r"short.form|shorts|reels?|tiktok", title, re.I)
-            score = (30 if short else 0) + (15 if freelance else 0) + 14-(stamp-posted)//86400
-            scope = "vertical cuts, captions and hooks" if short else "source review, editing and delivery formats"
-            brief = f"{context}\nConfirm eligibility, payment terms, footage rights and deadline. Prepare a sample plan covering {scope}. Confirm revisions before accepting."
+            department,scope,term = assignment
+            score = (15 if freelance else 0) + 14-(stamp-posted)//86400
+            brief = f"{department} · {context}\nConfirm eligibility, payment and deadline. Plan for {scope}. Agree on revisions before accepting."
             identifier = hashlib.sha256(f"{provider}/{key}".encode()).hexdigest()[:32]
             yield (identifier,provider,url,title,pay,brief,posted,stamp,score)
         except (TypeError,KeyError,AttributeError,ValueError,OverflowError,OSError):
@@ -131,6 +140,11 @@ def decide(db, identifier, choice, add_record):
     task_id = None
     if choice=="shortlist":
         payload = {k:row[k] for k in ("provider","title","pay","url","brief")}
+        import hq_work
+        for pattern,(department,scope,term) in DEPARTMENTS.items():
+            if re.search(pattern,row["title"],re.I):
+                payload["sources"]=hq_work.search(term,limit=3)["items"]
+                break
         task = add_record("tasks",dict(kind="review_paid_brief",payload=json.dumps(payload),
                           status="queued", updated_at=datetime.now(timezone.utc).isoformat()),db)
         task_id = task["id"]

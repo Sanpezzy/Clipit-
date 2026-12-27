@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8"><script src="gsap.min.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#f8fbff;font-family:"DejaVu Sans",sans-serif}
+#stage{position:relative;width:1080px;height:1920px;background:radial-gradient(ellipse at 75% 35%,#22443d,#0a1115 55%,#050608);overflow:hidden}
+#rings{position:absolute;left:800px;top:560px;transform:rotate(-25deg)}
+i{position:absolute;border:3px solid #bcff5a88;width:850px;height:360px;border-radius:50%;box-shadow:0 0 28px #8aff411c}
+#copy{position:absolute;left:90px;right:155px;bottom:440px}
+b,small{font:700 26px monospace;letter-spacing:5px;color:#baff56}
+h1{font-size:105px;line-height:1.06;letter-spacing:-5px;margin:44px 0;overflow-wrap:anywhere;text-wrap:balance}
+#bar{height:9px;background:#baff56;transform-origin:left}small{position:absolute;top:150px;left:90px;color:white}
+</style></head><body>
+<div id="stage" data-composition-id="intro" data-width="1080" data-height="1920" data-start="0" data-duration="3">
+<div id="rings"></div><small>EMPLOYEES HQ</small>
+<div class="clip" data-start="0" data-duration="3" data-track-index="1" id="copy"><b>01 &nbsp; / &nbsp; IN FOCUS</b><h1>__TITLE__</h1><div id="bar"></div></div></div>
+<script>
+const rings=document.querySelector('#rings');
+for(let n=0;n<22;n++){const r=document.createElement('i');rings.append(r);gsap.set(r,{x:-425,y:-180,rotation:n*8,scale:1-n*.027});}
+const heading=document.querySelector('h1');
+let size=105;
+while(heading.offsetHeight>670 && size>50)heading.style.fontSize=--size+'px';
+const tl=gsap.timeline({paused:true});
+tl.to('#rings',{rotation:65,duration:3,ease:'none'},0)
+.from('i',{opacity:0,scale:.1,duration:.8,stagger:.022,ease:'power3.out'},0)
+.from('h1',{y:75,opacity:0,duration:.58,ease:'power3.out'},.08)
+.from('b',{opacity:0,duration:.4},.2).from('#bar',{scaleX:0,duration:.8},.15)
+.to('#copy',{opacity:0,y:-28,duration:.25},2.75);
+window.__timelines={intro:tl}
+</script></body></html>

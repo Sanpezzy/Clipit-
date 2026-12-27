@@ -454,6 +454,10 @@ function renderLeads(board) {
 
 function renderHQ(summary) {
   renderLeads(summary.opportunities);
+  $('#office-clock').textContent='Scheduler · '+(summary.clock?.engine||'Unavailable')+(summary.clock?.tick?' · Last check '+date(summary.clock.tick*1000):'');
+  const motion=$('#office-form option[value=hq_motion]');
+  motion.disabled=!summary.motion_ready;
+  motion.textContent=summary.motion_ready?'Design · Animated title':'Design · Install HyperFrames to enable';
   state.autoEdit=summary.auto_edit;
   updatePolicyButton();
   $('#hq-status').textContent=$('#team-status').textContent;
@@ -470,8 +474,11 @@ function renderHQ(summary) {
     const detail=totals?`Profit ${money(totals.profit)} · Received ${money(totals.payout)}`:'No verified transactions';
     return `<article class="record-row"><div class="record-main"><h3>${esc(label(t))}</h3><p>${esc(t.status)} · ${detail}</p>
       ${t.kind==='review_paid_brief'&&/^https:\/\/(www\.)?(freelancer|remotive)\.com\//.test(t.payload?.url)?`<p><a href="${esc(t.payload.url)}" rel="noopener noreferrer" target="_blank">${esc(t.payload.provider)} ↗</a> · ${esc(t.payload.pay)}</p><p>${esc(t.payload.brief)}</p>`:''}
+      ${t.kind.startsWith('hq_')&&t.result?.note?`<p class="office-note">${esc(t.result.note)}</p>`:''}
+      ${['hq_research','review_paid_brief'].includes(t.kind)?(t.result?.sources||t.payload?.sources||[]).filter(source=>source?.url?.startsWith('https://github.com/')).map(source=>`<a target="_blank" rel="noopener noreferrer" href="${esc(source.url)}">${esc(source.name)} ${esc(source.skill)} ↗</a>`).join(''):''}
+      ${t.kind==='hq_motion'&&t.status==='completed'?`<a download href="/api/hq/design/${encodeURIComponent(t.id)}">Download MP4 ↓</a>`:''}
       ${t.error?`<p>${esc(t.error)}</p>`:''}</div><button class="button secondary small" data-job-entry="${esc(t.id)}">Record transaction</button></article>`;
-  }).join('')||'<p class="empty-state">No jobs yet. Add footage or assign a manual task.</p>';
+  }).join('')||'<p class="empty-state">Assign your first job above.</p>';
   const box=$('#hq-history');
   if (box.renderedHistory===history) return;
   box.renderedHistory=history;
@@ -511,7 +518,7 @@ function renderTeam(summary) {
 
 function renderTasks() {
 
-  $('#tasks-list').innerHTML=state.tasks.map(t=>`<div class="record-row"><div class="record-main"><h3>${esc(t.kind.replaceAll('_',' '))}${t.payload?.series ? ' · '+esc(t.payload.series.title)+' · Part '+esc(t.payload.series.number) : ''}</h3><p>${esc(t.status)} · ${date(t.created_at)}${t.error?` · ${esc(t.error)}`:''}${t.result?.moments?` · ${t.result.moment_count??t.result.moments.length} candidate moments`:''}${Number.isInteger(t.result?.segment_count)?` · ${t.result.segment_count} speech segments`:''}</p></div><span class="tag ${['queued','running'].includes(t.status)?'orange':t.status==='completed'?'green':''}">${videoJobs.has(t.kind)?'VIDEO QUEUE':'MANUAL'}</span>${!videoJobs.has(t.kind)&&t.status==='queued'?`<button class="button secondary small" data-finish-task="${esc(t.id)}">Mark done</button>`:''}</div>`).join('');
+  $('#tasks-list').innerHTML=state.tasks.map(t=>`<div class="record-row"><div class="record-main"><h3>${esc(t.kind.replaceAll('_',' '))}${t.payload?.series ? ' · '+esc(t.payload.series.title)+' · Part '+esc(t.payload.series.number) : ''}</h3><p>${esc(t.status)} · ${date(t.created_at)}${t.error?` · ${esc(t.error)}`:''}${t.result?.moments?` · ${t.result.moment_count??t.result.moments.length} candidate moments`:''}${Number.isInteger(t.result?.segment_count)?` · ${t.result.segment_count} speech segments`:''}</p></div><span class="tag ${['queued','running'].includes(t.status)?'orange':t.status==='completed'?'green':''}">${t.kind.startsWith('hq_')?'HQ':videoJobs.has(t.kind)?'VIDEO QUEUE':'MANUAL'}</span>${!t.kind.startsWith('hq_')&&!videoJobs.has(t.kind)&&t.status==='queued'?`<button class="button secondary small" data-finish-task="${esc(t.id)}">Mark done</button>`:''}</div>`).join('');
   $$('[data-finish-task]').forEach(button=>button.onclick=()=>busyAction(button,'Saving…',async()=>{
     try {
       await api('/api/tasks/'+encodeURIComponent(button.dataset.finishTask)+'/complete',json({}));

@@ -289,6 +289,16 @@ def check(page):
     expect(page.locator('#team-status')).to_have_text('Monitoring workers')
     page.click('nav [data-page=hq]')
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    page.click('#office-library summary')
+    expect(page.locator('#office-count')).to_contain_text('skill files')
+    page.fill('#office-search input','nanobot')
+    page.click('#office-search button')
+    expect(page.locator('#office-results')).to_contain_text('HKUDS')
+    page.click('#office-library summary')
+    page.select_option('#office-form select','hq_quote')
+    page.fill('#office-form textarea','100, 20, 5')
+    page.click('#office-form button')
+    expect(page.locator('#hq-history')).to_contain_text('Net $75.00',timeout=15000)
     assert not errors,errors
 
 

@@ -118,3 +118,14 @@
 #hq-leads a,#hq-history a {color:var(--accent);overflow-wrap:anywhere}
 #hq-leads .record-main {overflow-wrap:anywhere}
 .sidebar .brand {font-size:18px}
+.hq-office .form-grid {grid-template-columns:1fr}
+.hq-office .form-grid textarea {resize:vertical;min-height:88px}
+#office-field[hidden]{display:none}
+#office-feedback,.hq-library p {color:var(--muted);line-height:1.6}
+.hq-library {margin:16px 0}
+.hq-library summary {font:600 16px var(--display);cursor:pointer}
+#office-search {display:flex;gap:8px}
+#office-search input {flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:9px;color:var(--ink);padding:10px}
+#office-results a,#hq-history a {display:block;padding:10px 0;overflow-wrap:anywhere;color:var(--accent)}
+#office-results a {border-top:1px solid var(--line)}
+#hq-history .office-note {white-space:pre-wrap;color:var(--ink);line-height:1.65}

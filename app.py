@@ -42,6 +42,8 @@ import editing
 import publishing
 import supervisor
 import opportunities
+import hq_clock
+import hq_work
 
 MANAGER = None
 from youtube_connection import YouTubeConnection
@@ -1499,6 +1501,28 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/auth/status":
             self.send_json({"required":bool(self.auth_token()),"authenticated":self.authenticated()}); return
         if path.startswith("/api/") and path not in {"/api/health", "/api/health/startup"} and not self.require_auth(): return
+        if path == "/api/hq/tools":
+            query=parse_qs(urlparse(self.path).query)
+            page=query.get("page",["0"])[0]
+            offset=int(page)*15 if re.fullmatch(r"[0-9]{1,4}",page) else 0
+            data=hq_work.search(query.get("q",[""])[0][:100],offset)
+            entries=hq_work.library()
+            projects=sum(1 for _,skill,_ in entries if not skill)
+            self.send_json(dict(data,projects=projects,skills=len(entries)-projects))
+            return
+        if re.fullmatch(r"/api/hq/design/[a-f0-9-]{36}",path):
+            target=DATA_DIR/"design"/(path.split("/")[-1]+".mp4")
+            if not target.is_file():
+                self.send_json({"error":"Design unavailable"},404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type","video/mp4")
+            self.send_header("Content-Length",str(target.stat().st_size))
+            self.send_header("Content-Disposition",'attachment; filename="HQ-design.mp4"')
+            self.end_headers()
+            with target.open("rb") as file:
+                shutil.copyfileobj(file,self.wfile)
+            return
         if path == "/api/health/startup":
             try:
                 with connect() as db:
@@ -1618,7 +1642,7 @@ class Handler(BaseHTTPRequestHandler):
                     amounts["payout"] += cents
                     if task_id: job["payout"] += cents
             revenue = amounts["revenue"]; expense = amounts["expense"]; fees = amounts["fee"]
-            self.send_json({"opportunities":board,"jobs":jobs,"auto_edit":auto_edit,"supervisor": MANAGER.snapshot() if MANAGER else None, "counts": counts, "revenue_cents": revenue, "expenses_cents": expense, "fees_cents": fees, "profit_cents": revenue-expense-fees, "payouts_cents": amounts["payout"], "pending_payout_cents": pending_payouts, "simulated_revenue_cents": amounts["simulated_revenue"], "simulated_expenses_cents": amounts["simulated_expense"], "simulated_fees_cents": amounts["simulated_fee"], "simulated_payouts_cents": amounts["simulated_payout"], "task_status": {r["status"]: r["n"] for r in health}, "currency": "USD", "note": "Profit includes only evidence-backed actual records in recognized statuses. Legacy, unverified, simulated, and pending amounts are excluded."}); return
+            self.send_json({"clock":hq_clock.STATUS,"motion_ready":hq_work.motion_export.ready(),"opportunities":board,"jobs":jobs,"auto_edit":auto_edit,"supervisor": MANAGER.snapshot() if MANAGER else None, "counts": counts, "revenue_cents": revenue, "expenses_cents": expense, "fees_cents": fees, "profit_cents": revenue-expense-fees, "payouts_cents": amounts["payout"], "pending_payout_cents": pending_payouts, "simulated_revenue_cents": amounts["simulated_revenue"], "simulated_expenses_cents": amounts["simulated_expense"], "simulated_fees_cents": amounts["simulated_fee"], "simulated_payouts_cents": amounts["simulated_payout"], "task_status": {r["status"]: r["n"] for r in health}, "currency": "USD", "note": "Profit includes only evidence-backed actual records in recognized statuses. Legacy, unverified, simulated, and pending amounts are excluded."}); return
         if path == "/api/library/sound":
             name=parse_qs(urlparse(self.path).query).get("name",[""])[0]
             sound=library.effects(DATA_DIR).get(name)
@@ -1760,6 +1784,12 @@ class Handler(BaseHTTPRequestHandler):
                 secure="; Secure" if urlparse(origin or "").scheme=="https" or self.headers.get("X-Forwarded-Proto","").split(",",1)[0].strip().lower()=="https" else ""
                 self.send_response(204); self.send_header("Set-Cookie",f"clipit_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"); self.send_header("Cache-Control","no-store"); self.end_headers(); return
             if path.startswith("/api/") and not self.require_auth(): return
+            if path == "/api/hq/assign":
+                data=self.read_json()
+                with connect() as db:
+                    task_id=hq_work.submit(db,data,add_record)
+                self.send_json({"task_id":task_id},202)
+                return
             if path == "/api/hq/leads":
                 data=self.read_json()
                 with connect() as db:
@@ -2143,7 +2173,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.read_json()
                 with connect() as db:
                     changed = db.execute("""UPDATE tasks SET status='completed', updated_at=?
-                        WHERE id=? AND status='queued' AND kind NOT IN
+                        WHERE id=? AND status='queued' AND kind NOT GLOB 'hq_*' AND kind NOT IN
                         ('detect_moments','transcribe_asset','animate_episode','render_clip')""",
                         (now(), path.split("/")[3])).rowcount
                     if not changed:
@@ -2152,7 +2182,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/tasks":
                 d=self.read_json(); kind=required(d,"kind",50)
-                if kind in VIDEO_TASK_KINDS or kind=="animate_episode":
+                if kind.startswith("hq_") or kind in VIDEO_TASK_KINDS or kind=="animate_episode":
                     raise ValueError("Start video tasks through Clips or the series workflow.")
                 if len(json.dumps(d.get("payload",{}))) > 4000:
                     raise ValueError("Task details exceed 4000 characters.")
@@ -2466,6 +2496,7 @@ def main():
     with connect() as db:
         db.execute("UPDATE dispatches SET state='unconfirmed' WHERE state='sending'")
     starters = {
+        "HQ assignments": lambda: supervisor.launch("hq-assignments", hq_work.worker, connect, DATA_DIR, probe_media),
         "Editing & animation": start_background_worker,
         "Feed discovery": start_discovery_scheduler,
         "Scheduled delivery": lambda: supervisor.launch("clipit-delivery", publishing_worker),
@@ -2475,7 +2506,7 @@ def main():
     if os.getenv("CLIPIT_RESEARCH","1")=="1":
         starters["Keyword research"] = lambda: supervisor.launch("clipit-research", seo.worker, connect)
     if os.getenv("HQ_SCOUT","1")=="1":
-        starters["Paid opportunities"] = lambda: supervisor.launch("hq-scout", opportunities.worker, connect)
+        starters["Paid opportunities"] = lambda: supervisor.launch("hq-scout", hq_clock.worker, connect, DATA_DIR)
     MANAGER = supervisor.Supervisor(starters)
     MANAGER.check()
     supervisor.launch("clipit-supervisor", MANAGER.run)

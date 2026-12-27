@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#090b0e"><title>Employees HQ — CLIPIT LIVE</title>
-  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/activity.css"><link rel="stylesheet" href="/studio.css"><script src="/studio.js" defer></script><link rel="stylesheet" href="/states.css"><script src="/states.js" defer></script><script src="/app.js" defer></script><script src="/library.js" defer></script><script src="/learning.js" defer></script><script src="/research.js" defer></script>
+  <meta name="theme-color" content="#090b0e"><title>Employees HQ — Business operations</title>
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/activity.css"><link rel="stylesheet" href="/studio.css"><script src="/studio.js" defer></script><link rel="stylesheet" href="/states.css"><script src="/states.js" defer></script><script src="/app.js" defer></script><script src="/office.js" defer></script><script src="/library.js" defer></script><script src="/learning.js" defer></script><script src="/research.js" defer></script>
 </head>
 <body>
   <a class="skip-content" href="#workspace">Skip to current page</a>
@@ -258,24 +258,56 @@
     </section>
 
     <section class="page active" id="page-hq">
-      <div class="page-heading"><div><p class="eyebrow">DEPARTMENT 01 / CLIPIT LIVE</p><h1>Employees HQ</h1>
+      <div class="page-heading"><div><p class="eyebrow">BUSINESS OPERATIONS</p><h1>Employees HQ</h1>
         <p class="subhead">Assign work to software workers and track results through payment.</p></div></div>
-      <article class="panel hq-dept">
-        <div class="panel-head"><div><h2>CLIPIT Live</h2><p>Video production · Short-form editing · Publishing</p></div>
-        <button id="open-clipit" data-jump="command" class="button primary">Open department ↗</button></div>
-      </article>
       <div id="hq-finance" class="hq-money"></div>
       <p class="validation-note">Based on owner-verified ledger entries. Payouts show funds received and are never added to profit.</p>
-      <div class="content-grid equal">
+      <div class="content-grid equal hq-office">
+        <article class="panel form-panel">
+          <div class="panel-head"><div><h2>Assign work</h2><p>Results appear in job history.</p></div></div>
+          <form id="office-form" class="form-grid">
+            <label>Employee<select name="kind">
+              <option value="hq_research">Research · Find tools and skills</option>
+              <option value="hq_copy">Copy desk · Edit text</option>
+              <option value="hq_quote">Finance · Price a job</option>
+              <option value="hq_audit">Operations · Audit assignments</option>
+              <option value="hq_motion" disabled>Design · Animated title</option>
+            </select></label>
+            <label id="office-field"><span id="office-label">Search terms</span><textarea name="brief" rows="3" required maxlength="100" placeholder="Email marketing"></textarea></label>
+            <button class="button primary">Assign task</button>
+          </form>
+          <p id="office-feedback" role="status"></p>
+        </article>
         <article class="panel">
           <div class="panel-head"><div><h2>Shift manager</h2><p id="hq-status" role="status">Checking workers…</p></div>
             <button class="button secondary small" data-jump="operations" data-panel="#tasks-list">Queue</button></div>
           <div id="hq-workers"></div>
+          <p class="validation-note" id="office-clock"></p>
+        </article>
+      </div>
+      <details class="panel hq-library" id="office-library">
+        <summary>Shared tools &amp; skills</summary>
+        <p>Reference files open at their recorded source version. Only the listed employee actions run in HQ.</p>
+        <form id="office-search"><input type="search" name="q" maxlength="100" aria-label="Find a repository or skill" placeholder="Search all departments"><button class="button secondary">Search</button></form>
+        <p role="status" id="office-count"></p><div id="office-results"></div>
+        <button id="office-prev" class="button secondary small" disabled>Previous</button>
+        <button id="office-next" class="button secondary small" disabled>Next</button>
+      </details>
+      <article class="panel hq-board">
+        <div class="panel-head"><div><h2>Paid opportunities</h2><p>Ranked by work type and recency. Confirm availability and terms on the original listing.</p></div></div>
+        <p id="hq-checks" role="status">Checking sources…</p>
+        <div class="stack-list" id="hq-leads"></div>
+      </article>
+      <div class="section-row"><h2>Job history</h2><button class="button secondary small" id="hq-manual">Add manual task</button></div>
+      <div class="stack-list" id="hq-history"></div>
+      <article class="panel hq-dept">
+        <div class="panel-head"><div><h2>CLIPIT Live</h2><p>Video production · Short-form editing · Publishing</p></div>
+        <button id="open-clipit" data-jump="command" class="button primary">Open department ↗</button></div>
+
           <p class="validation-note" id="hq-policy-note">Auto edit starts a draft when you approve a new standalone upload. Pausing affects future approvals. Posting still requires authorization.</p>
           <button id="hq-policy" class="button primary full" aria-describedby="hq-policy-note" disabled>Loading policy…</button>
-        </article>
-        <article class="panel">
-          <div class="panel-head"><div><h2>Assign work</h2><p id="hq-activity"></p></div></div>
+
+          <div class="panel-head"><div><h2>Department tasks</h2><p id="hq-activity"></p></div></div>
           <div class="hq-actions">
             <button class="button secondary" data-jump="clips" data-panel="#upload-form">Editor · Add footage</button>
             <button class="button secondary" data-jump="discover" data-panel="#original">Studio · Create original</button>
@@ -283,15 +315,7 @@
             <button class="button secondary" data-jump="distribution" data-panel="#distribution-request-form">Publisher · Plan delivery</button>
             <button class="button secondary" data-jump="profit" data-panel="#ledger-panel">Finance · Record payment</button>
           </div>
-        </article>
-      </div>
-      <article class="panel hq-board">
-        <div class="panel-head"><div><h2>Paid opportunities</h2><p>Ranked by editing fit and recency. Confirm availability and terms on the original listing.</p></div></div>
-        <p id="hq-checks" role="status">Checking sources…</p>
-        <div class="stack-list" id="hq-leads"></div>
       </article>
-      <div class="section-row"><h2>Job history</h2><button class="button secondary small" id="hq-manual">Add manual task</button></div>
-      <div class="stack-list" id="hq-history"></div>
     </section>
     <section class="page" id="page-operations"><div class="page-heading"><div><p class="eyebrow">SOURCE HEALTH & CONTROLS</p><h1>Operations</h1><p class="subhead">Manage permissions, queues and safety exceptions.</p></div></div>
       <article class="panel" aria-labelledby="team-heading">
