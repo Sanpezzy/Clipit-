@@ -49,16 +49,26 @@ def main():
         if os.environ.get("HQ_HOURLY") == "1":
             opportunities.SOURCES.pop("Remotive",None)
         opportunities.scan(lambda:db)
-        with db:
-            count = assign(db)
+        count = db.execute("SELECT COUNT(*) FROM hq_scopes").fetchone()[0]
         checks = list(db.execute("SELECT * FROM hq_checks"))
         for check in checks:
             print(check["provider"], check["error"] or f"{check['matches']} matches")
         print(count,"internal scopes prepared")
+        report = "-".join(c["provider"] + "-" + ("offline" if c["error"] else str(c["matches"])) for c in checks)
+        if os.getenv("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"],"a") as output:
+                print(f"report={report}-scopes-{count}",file=output)
         # Save only public Freelancer references and locally generated planning steps.
         rows = db.execute("""SELECT url,department,plan FROM hq_scopes JOIN hq_leads
             ON lead=id WHERE provider='Freelancer' ORDER BY score DESC""")
-        Path("public-scopes.json").write_text(json.dumps([dict(r) for r in rows],indent=2))
+        public = [dict(r) for r in rows]
+        Path("public-scopes.json").write_text(json.dumps(public,indent=2))
+        if os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as summary:
+                print(f"### {count} scopes prepared for review", file=summary)
+                print(report, file=summary)
+                for item in public:
+                    print(f'- [{item["department"]}]({item["url"]})',file=summary)
         if not any(not c["error"] for c in checks):
             raise SystemExit("All feeds unavailable")
 
