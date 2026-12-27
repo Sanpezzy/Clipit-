@@ -46,6 +46,10 @@ class OfficeTests(unittest.TestCase):
         opportunities.scan(lambda:self.db, lambda url: {"jobs":[], "result":{"projects":[job]}})
         lead, = opportunities.overview(self.db)["leads"]
         self.assertIn("Copy desk", lead["brief"])
+        self.assertEqual(lead["department"],"Copy desk")
+        self.assertIn("audience",lead["plan"])
+        opportunities.scan(lambda:self.db, lambda url:self.fail("early poll"))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM hq_scopes").fetchone()[0],1)
         with self.db:
             opportunities.decide(self.db, lead["id"], "shortlist", app.add_record)
         self.assertTrue(json.loads(self.db.execute("SELECT payload FROM tasks").fetchone()[0])["sources"])

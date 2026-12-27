@@ -118,6 +118,11 @@ def scan(connect, reader=fetch, clock=time.time):
             db.execute("UPDATE hq_checks SET checked=?,error='',matches=? WHERE provider=?",(stamp,len(matches),provider))
 
 
+    from hq_shift import assign
+    with connect() as db:
+        assign(db, int(clock()))
+
+
 def worker(connect):
     while True:
         scan(connect)
@@ -129,6 +134,11 @@ def overview(db):
     leads = [dict(row) for row in db.execute("""SELECT l.* FROM hq_leads l JOIN hq_checks c USING(provider)
         WHERE l.stage='review' AND l.seen=c.checked AND c.error='' AND c.due>?
         ORDER BY l.score DESC,l.posted DESC LIMIT 20""",(int(time.time()),))]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hq_scopes'").fetchone():
+        for lead in leads:
+            scope = db.execute("SELECT department,plan FROM hq_scopes WHERE lead=?", (lead["id"],)).fetchone()
+            if scope:
+                lead.update(department=scope[0],plan=scope[1])
     return {"checks":checks, "leads":leads}
 
 
@@ -140,6 +150,7 @@ def decide(db, identifier, choice, add_record):
     task_id = None
     if choice=="shortlist":
         payload = {k:row[k] for k in ("provider","title","pay","url","brief")}
+        payload["plan"] = row.get("plan","")
         import hq_work
         for pattern,(department,scope,term) in DEPARTMENTS.items():
             if re.search(pattern,row["title"],re.I):

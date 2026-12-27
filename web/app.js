@@ -439,7 +439,7 @@ function renderLeads(board) {
   area.innerHTML=leads.map(l=>`<article class="record-row">
     <div class="record-main"><h3><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)} ↗</a></h3>
     <p>${esc(l.provider)} · ${esc(l.pay)} · Listed ${date(l.posted*1000)}</p>
-    <p>${esc(l.brief)}</p></div>
+    <p>${esc(l.brief)}</p>${l.plan?`<p><strong>${esc(l.department)} · Scope prepared</strong> ${esc(l.plan)}</p>`:''}</div>
     <div class="record-actions"><button class="button primary small" data-choice="shortlist" data-lead="${esc(l.id)}">Shortlist</button>
     <button class="button secondary small" data-choice="dismiss" data-lead="${esc(l.id)}">Dismiss</button></div></article>`).join('') ||
     '<p class="empty-state">No current matches to review. Only recent listings with stated pay appear here.</p>';
@@ -473,7 +473,7 @@ function renderHQ(summary) {
     const totals=summary.jobs?.[t.id];
     const detail=totals?`Profit ${money(totals.profit)} · Received ${money(totals.payout)}`:'No verified transactions';
     return `<article class="record-row"><div class="record-main"><h3>${esc(label(t))}</h3><p>${esc(t.status)} · ${detail}</p>
-      ${t.kind==='review_paid_brief'&&/^https:\/\/(www\.)?(freelancer|remotive)\.com\//.test(t.payload?.url)?`<p><a href="${esc(t.payload.url)}" rel="noopener noreferrer" target="_blank">${esc(t.payload.provider)} ↗</a> · ${esc(t.payload.pay)}</p><p>${esc(t.payload.brief)}</p>`:''}
+      ${t.kind==='review_paid_brief'&&/^https:\/\/(www\.)?(freelancer|remotive)\.com\//.test(t.payload?.url)?`<p><a href="${esc(t.payload.url)}" rel="noopener noreferrer" target="_blank">${esc(t.payload.provider)} ↗</a> · ${esc(t.payload.pay)}</p><p>${esc(t.payload.brief)}</p><p>${esc(t.payload.plan||"")}</p>`:''}
       ${t.kind.startsWith('hq_')&&t.result?.note?`<p class="office-note">${esc(t.result.note)}</p>`:''}
       ${['hq_research','review_paid_brief'].includes(t.kind)?(t.result?.sources||t.payload?.sources||[]).filter(source=>source?.url?.startsWith('https://github.com/')).map(source=>`<a target="_blank" rel="noopener noreferrer" href="${esc(source.url)}">${esc(source.name)} ${esc(source.skill)} ↗</a>`).join(''):''}
       ${t.kind==='hq_motion'&&t.status==='completed'?`<a download href="/api/hq/design/${encodeURIComponent(t.id)}">Download MP4 ↓</a>`:''}
