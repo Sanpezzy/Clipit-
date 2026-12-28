@@ -2,7 +2,7 @@ name: Employees HQ sourcing
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/hq.yml", "hq_shift.py", "opportunities.py"]
+    paths: [".github/workflows/hq.yml", "hq_shift.py", "hq_snapshot.py", "opportunities.py"]
   workflow_dispatch:
   schedule:
     - cron: '23 0,6,12,18 * * *'
@@ -33,7 +33,6 @@ jobs:
           ref: hq-public-feed
           path: previous-feed
           persist-credentials: false
-        continue-on-error: true
       - if: hashFiles('previous-feed/snapshot.json') == ''
         uses: actions/download-artifact@v4
         with:
