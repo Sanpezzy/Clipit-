@@ -431,6 +431,9 @@ function renderLeads(board) {
   const key=JSON.stringify(board||{});
   if (area.dataset.version===key) return;
   area.dataset.version=key;
+  const drafts=board?.drafts||[];
+  $('#hq-applications').hidden=!drafts.length;
+  $('#hq-drafts').innerHTML=drafts.map(d=>`<article class="record-row"><div class="record-main"><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.url.split('/').pop().replaceAll('-',' '))} ↗</a><p>${esc(d.reason)} · ${date(d.checked*1000)}</p><p>${esc(d.draft)}</p></div></article>`).join('');
   const checks=board?.checks||[], leads=board?.leads||[];
   $('#hq-checks').textContent=checks.map(c=>{
     const status=c.error || (c.checked ? c.matches+' matches' : 'Checking…');

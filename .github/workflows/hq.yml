@@ -2,13 +2,14 @@ name: Employees HQ sourcing
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/hq.yml", "hq_shift.py", "opportunities.py"]
+    paths: [".github/workflows/hq.yml", "hq_shift.py", "hq_snapshot.py", "opportunities.py"]
   workflow_dispatch:
   schedule:
     - cron: '23 0,6,12,18 * * *'
     - cron: '23 1-5,7-11,13-17,19-23 * * *'
 permissions:
   contents: read
+  actions: read
 concurrency: employees-hq-sourcing
 jobs:
   scout:
@@ -27,3 +28,48 @@ jobs:
           name: public-scopes-${{ steps.shift.outputs.report }}
           path: public-scopes.json
           retention-days: 2
+      - uses: actions/checkout@v4
+        with:
+          ref: hq-public-feed
+          path: previous-feed
+          persist-credentials: false
+      - if: hashFiles('previous-feed/snapshot.json') == ''
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 52109355456
+          github-token: ${{ github.token }}
+          name: public-scopes-Freelancer-15-Remotive-0-scopes-15
+          path: original
+      - run: |
+          if test -f previous-feed/snapshot.json; then cp previous-feed/snapshot.json previous.json; fi
+          python3 hq_snapshot.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-feed
+          path: snapshot.json
+          retention-days: 2
+  sync:
+    needs: scout
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: public-feed
+      - name: Update public listing snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git init -b hq-public-feed
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          gh auth setup-git
+          if git ls-remote --exit-code origin refs/heads/hq-public-feed; then
+            git fetch --depth 1 origin hq-public-feed
+            git reset --mixed FETCH_HEAD
+          fi
+          git add snapshot.json
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -m 'Refresh public opportunities'
+          git push origin HEAD:refs/heads/hq-public-feed

@@ -1,5 +1,6 @@
 """Read public job feeds and prepare department work briefs. No bids or outbound messages."""
 import hashlib
+import os
 import json
 import math
 import re
@@ -104,7 +105,18 @@ def scan(connect, reader=fetch, clock=time.time):
             db.execute("""INSERT INTO hq_checks(provider,due) VALUES(?,?)
                        ON CONFLICT(provider) DO UPDATE SET due=excluded.due""", (provider,stamp+interval))
         try:
-            matches = list(parse(provider,reader(url),stamp))
+            if provider=="Freelancer" and reader is fetch and not os.getenv("GITHUB_ACTIONS"):
+                import hq_bridge
+                try:
+                    snapshot = hq_bridge.read(reader)
+                    with connect() as db:
+                        feed = hq_bridge.prepare(db,snapshot)
+                    stamp = snapshot["checked"]
+                except (OSError, ValueError, KeyError, TypeError):
+                    feed = reader(url)
+            else:
+                feed = reader(url)
+            matches = list(parse(provider,feed,stamp))
         except (OSError,ValueError,KeyError,TypeError) as error:
             message = "Source unavailable. Check network access." if isinstance(error,OSError) else "Unexpected feed format."
             with connect() as db:
@@ -139,7 +151,13 @@ def overview(db):
             scope = db.execute("SELECT department,plan FROM hq_scopes WHERE lead=?", (lead["id"],)).fetchone()
             if scope:
                 lead.update(department=scope[0],plan=scope[1])
-    return {"checks":checks, "leads":leads}
+    drafts = []
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hq_drafts'").fetchone():
+        drafts = [dict(r) for r in db.execute("SELECT * FROM hq_drafts ORDER BY reason DESC")]
+        for draft in drafts:
+            if draft["checked"] < time.time()-21600:
+                draft["reason"]="Expired. Refresh before applying."
+    return {"checks":checks, "leads":leads, "drafts":drafts}
 
 
 def decide(db, identifier, choice, add_record):
